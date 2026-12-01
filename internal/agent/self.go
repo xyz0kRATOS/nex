@@ -73,7 +73,8 @@ func (s *selfMonitor) Sample() ProcessStats {
 }
 
 func (s *selfMonitor) Run(ctx context.Context) error {
-	s.Sample() // CPU baseline
+	first := s.Sample() // CPU baseline; RSS is valid immediately
+	s.last.Store(&first)
 	tick := time.NewTicker(s.interval)
 	defer tick.Stop()
 	for {
