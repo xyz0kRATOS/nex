@@ -1,0 +1,115 @@
+package config
+
+import (
+	"errors"
+	"fmt"
+	"net"
+	"strings"
+	"time"
+)
+
+// ValidateCommon checks settings shared by every binary.
+func (c *Config) ValidateCommon() error {
+	var errs []error
+	switch strings.ToLower(c.Log.Level) {
+	case "debug", "info", "warn", "error":
+	default:
+		errs = append(errs, fmt.Errorf("log.level: must be debug, info, warn or error (got %q)", c.Log.Level))
+	}
+	switch strings.ToLower(c.Log.Format) {
+	case "json", "text":
+	default:
+		errs = append(errs, fmt.Errorf("log.format: must be json or text (got %q)", c.Log.Format))
+	}
+	return errors.Join(errs...)
+}
+
+// ValidateServer checks the settings nex-server uses.
+func (c *Config) ValidateServer() error {
+	s := c.Server
+	errs := []error{c.ValidateCommon()}
+	errs = append(errs,
+		checkListen("server.http.listen", s.HTTP.Listen),
+		checkListen("server.otlp.grpc_listen", s.OTLP.GRPCListen),
+		checkTLS("server.http.tls", s.HTTP.TLS),
+	)
+	if s.DataDir == "" {
+		errs = append(errs, errors.New("server.data_dir: required"))
+	}
+	r := s.Retention
+	for _, d := range []struct {
+		name string
+		v    Duration
+	}{
+		{"logs", r.Logs}, {"traces", r.Traces}, {"metrics_raw", r.MetricsRaw},
+		{"metrics_1m", r.Metrics1m}, {"metrics_1h", r.Metrics1h},
+	} {
+		if d.v.Std() < time.Hour {
+			errs = append(errs, fmt.Errorf("server.retention.%s: must be at least 1h (got %s)", d.name, d.v))
+		}
+	}
+	if r.Metrics1m < r.MetricsRaw || r.Metrics1h < r.Metrics1m {
+		errs = append(errs, errors.New("server.retention: expected metrics_raw <= metrics_1m <= metrics_1h"))
+	}
+	if s.Auth.SessionTTL.Std() < 5*time.Minute {
+		errs = append(errs, errors.New("server.auth.session_ttl: must be at least 5m"))
+	}
+	return errors.Join(errs...)
+}
+
+// ValidateAgent checks the settings nex-agent uses.
+func (c *Config) ValidateAgent() error {
+	a := c.Agent
+	errs := []error{c.ValidateCommon()}
+	if _, _, err := net.SplitHostPort(a.Server.Endpoint); err != nil {
+		errs = append(errs, fmt.Errorf("agent.server.endpoint: want host:port (got %q)", a.Server.Endpoint))
+	}
+	if a.Server.Insecure && a.Server.CAFile != "" {
+		errs = append(errs, errors.New("agent.server: insecure and ca_file are mutually exclusive"))
+	}
+	errs = append(errs, checkListen("agent.health_listen", a.HealthListen))
+	if a.DataDir == "" {
+		errs = append(errs, errors.New("agent.data_dir: required"))
+	}
+	if o := a.Receivers.OTLP; o.Enabled {
+		errs = append(errs,
+			checkListen("agent.receivers.otlp.grpc_listen", o.GRPCListen),
+			checkListen("agent.receivers.otlp.http_listen", o.HTTPListen))
+	}
+	if h := a.Collectors.Host; h.Enabled && h.Interval.Std() < time.Second {
+		errs = append(errs, errors.New("agent.collectors.host.interval: must be at least 1s"))
+	}
+	if d := a.Collectors.Docker; d.Enabled && d.Interval.Std() < time.Second {
+		errs = append(errs, errors.New("agent.collectors.docker.interval: must be at least 1s"))
+	}
+	for i, f := range a.Collectors.Files {
+		if len(f.Include) == 0 {
+			errs = append(errs, fmt.Errorf("agent.collectors.files[%d].include: at least one glob required", i))
+		}
+	}
+	p := a.Pipeline
+	if p.BatchMaxItems < 1 || p.BatchMaxItems > 100_000 {
+		errs = append(errs, errors.New("agent.pipeline.batch_max_items: must be between 1 and 100000"))
+	}
+	if p.BatchMaxWait.Std() < 100*time.Millisecond {
+		errs = append(errs, errors.New("agent.pipeline.batch_max_wait: must be at least 100ms"))
+	}
+	if p.SpoolMaxBytes < 1<<20 {
+		errs = append(errs, errors.New("agent.pipeline.spool_max_bytes: must be at least 1MiB"))
+	}
+	return errors.Join(errs...)
+}
+
+func checkListen(field, addr string) error {
+	if _, port, err := net.SplitHostPort(addr); err != nil || port == "" {
+		return fmt.Errorf("%s: want [host]:port (got %q)", field, addr)
+	}
+	return nil
+}
+
+func checkTLS(field string, t TLSConfig) error {
+	if (t.CertFile == "") != (t.KeyFile == "") {
+		return fmt.Errorf("%s: cert_file and key_file must be set together", field)
+	}
+	return nil
+}
