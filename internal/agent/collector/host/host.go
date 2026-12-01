@@ -140,7 +140,7 @@ func (c *Collector) Collect(ctx context.Context) []*metricspb.Metric {
 		var usage, util []otlpx.Point
 		seen := map[string]bool{}
 		for _, p := range parts {
-			if ignoredFS(p.Fstype, p.Mountpoint) || seen[p.Device] {
+			if ignoredFS(p.Fstype, p.Mountpoint) || seen[p.Device] || strings.HasPrefix(p.Device, "/dev/loop") {
 				continue
 			}
 			seen[p.Device] = true
@@ -251,6 +251,8 @@ var pseudoFS = map[string]bool{
 	"nsfs": true, "overlay": true, "proc": true, "pstore": true, "rpc_pipefs": true, "securityfs": true,
 	"squashfs": true, "sysfs": true, "tmpfs": true, "tracefs": true, "ramfs": true, "nfsd": true,
 	"fuse.lxcfs": true, "efivarfs": true,
+	// Read-only images are always 100% full; reporting them hides real disks.
+	"iso9660": true, "udf": true, "erofs": true,
 }
 
 func ignoredFS(fstype, mount string) bool {

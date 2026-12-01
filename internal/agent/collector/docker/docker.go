@@ -14,6 +14,8 @@ import (
 	metricspb "go.opentelemetry.io/proto/otlp/metrics/v1"
 	resourcepb "go.opentelemetry.io/proto/otlp/resource/v1"
 
+	"github.com/shirou/gopsutil/v4/mem"
+
 	"github.com/xyz0kRATOS/nex/internal/config"
 	"github.com/xyz0kRATOS/nex/internal/otlpx"
 )
@@ -48,6 +50,9 @@ type Collector struct {
 
 	cli    *Client
 	resync chan struct{}
+	// hostMem is the host's total memory; Docker reports it as the limit of
+	// containers that have none, which must not count as a real limit.
+	hostMem uint64
 
 	mu   sync.Mutex
 	ctrs map[string]*container
@@ -87,6 +92,9 @@ func (c *Collector) Run(ctx context.Context) error {
 		return err
 	}
 	c.cli = cli
+	if vm, err := mem.VirtualMemoryWithContext(ctx); err == nil {
+		c.hostMem = vm.Total
+	}
 	if err := c.ckpt.load(); err != nil {
 		c.log.Warn("docker log checkpoints unreadable; starting fresh", "err", err)
 	}
@@ -330,7 +338,7 @@ func (c *Collector) collectStats(ctx context.Context) {
 			}
 			results[i] = &metricspb.ResourceMetrics{
 				Resource:     ct.resource,
-				ScopeMetrics: []*metricspb.ScopeMetrics{{Scope: metricsScope, Metrics: containerMetrics(ct, st, time.Now())}},
+				ScopeMetrics: []*metricspb.ScopeMetrics{{Scope: metricsScope, Metrics: containerMetrics(ct, st, time.Now(), c.hostMem)}},
 			}
 		})
 	}
@@ -350,7 +358,7 @@ func (c *Collector) collectStats(ctx context.Context) {
 
 // containerMetrics converts one stats sample; CPU utilization needs the
 // previous sample stored on ct.
-func containerMetrics(ct *container, s Stats, now time.Time) []*metricspb.Metric {
+func containerMetrics(ct *container, s Stats, now time.Time, hostMem uint64) []*metricspb.Metric {
 	ts := uint64(now.UnixNano())
 	start := uint64(0)
 	if !ct.startedAt.IsZero() {
@@ -387,8 +395,9 @@ func containerMetrics(ct *container, s Stats, now time.Time) []*metricspb.Metric
 		used -= inactive
 	}
 	out = append(out, otlpx.UpDown("container.memory.usage", "By", ts, otlpx.I(clamp(used))))
-	// Docker reports the host's memory as the limit when none is set.
-	if m.Limit > 0 && m.Limit < 1<<62 {
+	// Docker reports the host's (or VM's) memory as the limit when none is set.
+	hasLimit := m.Limit > 0 && m.Limit < 1<<62 && (hostMem == 0 || m.Limit < hostMem*95/100)
+	if hasLimit {
 		out = append(out,
 			otlpx.UpDown("container.memory.limit", "By", ts, otlpx.I(clamp(m.Limit))),
 			otlpx.Gauge("container.memory.utilization", "1", ts, otlpx.F(float64(used)/float64(m.Limit))),

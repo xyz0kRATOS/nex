@@ -209,11 +209,11 @@ func TestContainerMetricsCPU(t *testing.T) {
 	var s Stats
 	s.CPUStats.OnlineCPUs = 4
 	s.CPUStats.CPUUsage.TotalUsage, s.CPUStats.SystemUsage = 1e9, 4e9
-	containerMetrics(ct, s, time.Now()) // baseline
+	containerMetrics(ct, s, time.Now(), 0) // baseline
 	s.CPUStats.CPUUsage.TotalUsage, s.CPUStats.SystemUsage = 1.25e9, 6e9
 	// 0.25s of CPU over 2s of all-CPU time on 4 CPUs = 0.5 cores; limit 0.5 => 100%.
 	var util, cores float64
-	for _, m := range containerMetrics(ct, s, time.Now()) {
+	for _, m := range containerMetrics(ct, s, time.Now(), 0) {
 		switch m.Name {
 		case "container.cpu.utilization":
 			util = m.GetGauge().DataPoints[0].GetAsDouble()
@@ -223,6 +223,25 @@ func TestContainerMetricsCPU(t *testing.T) {
 	}
 	if cores != 0.5 || util != 1 {
 		t.Fatalf("cores=%v util=%v", cores, util)
+	}
+}
+
+func TestMemoryLimitEqualToHostIsNoLimit(t *testing.T) {
+	var s Stats
+	s.MemoryStats.Usage, s.MemoryStats.Limit = 100<<20, 8<<30
+	has := func(hostMem uint64) bool {
+		for _, m := range containerMetrics(&container{}, s, time.Now(), hostMem) {
+			if m.Name == "container.memory.utilization" {
+				return true
+			}
+		}
+		return false
+	}
+	if has(8 << 30) {
+		t.Error("a limit equal to host memory means no limit; utilization must not be reported")
+	}
+	if !has(16 << 30) {
+		t.Error("a real 8 GiB limit on a 16 GiB host must be reported")
 	}
 }
 

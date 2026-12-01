@@ -111,7 +111,7 @@ func TestCPUUtilization(t *testing.T) {
 }
 
 func TestFilters(t *testing.T) {
-	if !ignoredFS("tmpfs", "/tmp") || !ignoredFS("ext4", "/var/lib/docker/overlay2/x") || ignoredFS("ext4", "/") {
+	if !ignoredFS("tmpfs", "/tmp") || !ignoredFS("ext4", "/var/lib/docker/overlay2/x") || ignoredFS("ext4", "/") || !ignoredFS("iso9660", "/mnt/cdrom") {
 		t.Error("filesystem filter wrong")
 	}
 	if !ignoredIface("veth1234") || !ignoredIface("lo") || ignoredIface("eth0") {

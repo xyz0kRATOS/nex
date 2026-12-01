@@ -527,8 +527,16 @@ func (e *Engine) RED(ctx context.Context, service, operation string, from, to ti
 		return nil, err
 	}
 	out := make([]REDPoint, 0, len(buckets))
+	now := time.Now()
 	for k, a := range buckets {
-		out = append(out, a.point(time.Unix(k, 0).UTC(), step.Seconds()))
+		start := time.Unix(k, 0).UTC()
+		secs := step.Seconds()
+		// The newest bucket is still filling: divide by the time elapsed so far,
+		// otherwise its rate looks like a sudden drop.
+		if elapsed := now.Sub(start).Seconds(); elapsed > 0 && elapsed < secs {
+			secs = elapsed
+		}
+		out = append(out, a.point(start, secs))
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Time.Before(out[j].Time) })
 	return out, nil
