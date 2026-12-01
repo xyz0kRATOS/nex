@@ -25,7 +25,7 @@ func TestDownstreamFailureAfterSaturation(t *testing.T) {
 		Services: map[string]bool{"gateway": true, "checkout": true, "payments": true},
 		Origins: []Origin{
 			{Affected: "checkout", Service: "payments", Operation: "POST /charge", Message: "gateway timeout", Traces: 45, Sampled: 50, Downstream: true, Example: "abc"},
-			{Affected: "gateway", Service: "payments", Operation: "POST /charge", Traces: 40, Sampled: 50, Downstream: true},
+			{Affected: "gateway", Service: "payments", Operation: "POST /charge", Message: "gateway timeout", Traces: 40, Sampled: 50, Downstream: true},
 		},
 	}
 	a := AnalyzeIncident(in)
@@ -36,6 +36,18 @@ func TestDownstreamFailureAfterSaturation(t *testing.T) {
 	want := "checkout, gateway are failing because payments started failing 1m earlier, after its CPU at 96% of its limit"
 	if !strings.HasPrefix(rc.Summary, want) {
 		t.Fatalf("summary = %q\nwant prefix %q", rc.Summary, want)
+	}
+	n := 0
+	for _, r := range rc.Reasons {
+		if strings.Contains(r, "start in payments") {
+			n++
+			if !strings.Contains(r, "in checkout, gateway") || !strings.HasPrefix(r, "90%") {
+				t.Errorf("merged origin reason = %q", r)
+			}
+		}
+	}
+	if n != 1 {
+		t.Errorf("one origin seen from two services should be one reason: %v", rc.Reasons)
 	}
 	if strings.Join(rc.Others, ",") != "checkout,gateway" {
 		t.Errorf("others = %v", rc.Others)

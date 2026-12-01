@@ -5,8 +5,10 @@ import { api } from "../api/client";
 import { useTheme } from "../lib/theme";
 import { useMe } from "../lib/auth";
 import { TimeRangePicker } from "./TimeRangePicker";
+import { OpenIncidentsPill } from "../pages/Incidents";
 
 const NAV = [
+  { to: "/incidents", label: "Incidents", icon: "◆" },
   { to: "/services", label: "Services", icon: "◉" },
   { to: "/map", label: "Service map", icon: "⌘" },
   { to: "/logs", label: "Logs", icon: "≡" },
@@ -35,6 +37,7 @@ export function Layout() {
         <div className="brand">
           <span className="brand-mark">n</span> nex
         </div>
+        <OpenIncidentsPill />
         {NAV.map((n) => (
           <Link
             key={n.to}

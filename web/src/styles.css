@@ -831,3 +831,208 @@ pre.stack {
   font-size: 12px;
   color: var(--text-muted);
 }
+
+/* ---------------------------------------------------------- incidents --- */
+.seg {
+  display: inline-flex;
+  gap: 4px;
+}
+.inc-critical {
+  color: var(--err);
+  border-color: color-mix(in srgb, var(--err) 60%, transparent);
+  background: color-mix(in srgb, var(--err) 12%, transparent);
+}
+.inc-warning {
+  color: var(--warn);
+  border-color: color-mix(in srgb, var(--warn) 60%, transparent);
+  background: color-mix(in srgb, var(--warn) 12%, transparent);
+}
+.inc-resolved {
+  color: var(--ok);
+  border-color: color-mix(in srgb, var(--ok) 50%, transparent);
+}
+.conf {
+  font-size: 11px;
+  padding: 1px 6px;
+  border-radius: 10px;
+  border: 1px solid var(--border-strong);
+  color: var(--text-muted);
+}
+.conf-high {
+  color: var(--ok);
+  border-color: color-mix(in srgb, var(--ok) 50%, transparent);
+}
+.conf-medium {
+  color: var(--warn);
+  border-color: color-mix(in srgb, var(--warn) 50%, transparent);
+}
+.inc-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+.inc-head h2 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+}
+.rc-summary {
+  font-size: 15px;
+  line-height: 1.5;
+  margin: 0 0 10px;
+}
+.rc-why ul,
+.cand ul {
+  margin: 4px 0 10px;
+  padding-left: 20px;
+}
+.rc-why li,
+.cand li {
+  margin: 2px 0;
+}
+.rc-llm {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--border);
+}
+.rc-llm p {
+  margin: 4px 0 0;
+}
+.cand + .cand {
+  border-top: 1px solid var(--border);
+  padding-top: 8px;
+}
+.ev-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+.evidence {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: 4px;
+  font-size: 12px;
+  text-decoration: none;
+}
+.evidence:hover {
+  border-color: var(--accent, var(--c1));
+}
+.ev-type {
+  font-family: var(--mono);
+  font-size: 10px;
+  text-transform: uppercase;
+  color: var(--text-faint);
+}
+.timeline {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.tl {
+  display: flex;
+  gap: 12px;
+  position: relative;
+  padding-bottom: 14px;
+}
+.tl:not(:last-child)::before {
+  content: "";
+  position: absolute;
+  left: 11px;
+  top: 24px;
+  bottom: 0;
+  width: 1px;
+  background: var(--border);
+}
+.tl-icon {
+  flex: none;
+  width: 23px;
+  height: 23px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-size: 12px;
+  border: 1px solid var(--border-strong);
+  color: var(--text-muted);
+  background: var(--bg);
+}
+.tl-anomaly .tl-icon,
+.tl-oom .tl-icon,
+.tl-restart .tl-icon {
+  color: var(--err);
+  border-color: color-mix(in srgb, var(--err) 60%, transparent);
+}
+.tl-saturation .tl-icon,
+.tl-dependency .tl-icon,
+.tl-new_error .tl-icon,
+.tl-health .tl-icon {
+  color: var(--warn);
+  border-color: color-mix(in srgb, var(--warn) 60%, transparent);
+}
+.tl-deploy .tl-icon {
+  color: var(--info);
+  border-color: color-mix(in srgb, var(--info) 60%, transparent);
+}
+.tl-recovery .tl-icon {
+  color: var(--ok);
+  border-color: color-mix(in srgb, var(--ok) 60%, transparent);
+}
+.tl-body {
+  min-width: 0;
+  flex: 1;
+}
+.tl-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+}
+.tl-time {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+.tl-detail {
+  margin-top: 2px;
+  overflow-wrap: anywhere;
+}
+.inc-pill {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 0;
+  padding: 6px 10px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  text-decoration: none;
+  color: var(--warn);
+  border: 1px solid color-mix(in srgb, var(--warn) 60%, transparent);
+  background: color-mix(in srgb, var(--warn) 12%, transparent);
+}
+.inc-pill.critical {
+  color: var(--err);
+  border-color: color-mix(in srgb, var(--err) 60%, transparent);
+  background: color-mix(in srgb, var(--err) 12%, transparent);
+}
+.inc-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: currentColor;
+  animation: pulse-inc 1.6s infinite;
+}
+@keyframes pulse-inc {
+  0% {
+    box-shadow: 0 0 0 0 currentColor;
+  }
+  70% {
+    box-shadow: 0 0 0 6px transparent;
+  }
+  100% {
+    box-shadow: 0 0 0 0 transparent;
+  }
+}

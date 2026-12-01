@@ -219,3 +219,79 @@ export interface HealthResult {
   to: string;
   services: Health[];
 }
+
+export interface EvidenceLink {
+  type: "logs" | "traces" | "trace" | "metric" | "service" | "edge";
+  label: string;
+  params: Record<string, string>;
+}
+
+export interface TimelineEntry {
+  ts: number; // unix seconds
+  kind:
+    | "deploy"
+    | "restart"
+    | "oom"
+    | "health"
+    | "saturation"
+    | "anomaly"
+    | "new_error"
+    | "dependency"
+    | "recovery";
+  service?: string;
+  title: string;
+  detail?: string;
+  evidence?: EvidenceLink[];
+}
+
+export interface Candidate {
+  name: string;
+  via?: string;
+  kind: "service" | "dependency";
+  score: number;
+  reasons: string[];
+}
+
+export interface RootCause extends Candidate {
+  confidence: "high" | "medium" | "low";
+  summary: string;
+  evidence: EvidenceLink[];
+  others: string[];
+}
+
+export interface IncidentSignal {
+  service: string;
+  kind: string;
+  start: number; // unix seconds
+  value: number;
+  baseline: number;
+  detail: string;
+  fingerprint?: number;
+  last_seen: number;
+  peak: number;
+}
+
+export interface Incident {
+  id: number;
+  status: "open" | "resolved";
+  severity: "warning" | "critical";
+  title: string;
+  started_at: string;
+  detected_at: string;
+  last_activity: string;
+  resolved_at?: string;
+  services: string[];
+  signals: IncidentSignal[];
+  analysis: {
+    affected: string[];
+    root_cause?: RootCause;
+    candidates?: Candidate[] | null;
+    timeline?: TimelineEntry[] | null;
+    summary?: string;
+  };
+  updated_at: string;
+}
+
+export interface IncidentListItem extends Incident {
+  root_cause?: Pick<RootCause, "name" | "kind" | "confidence" | "summary">;
+}

@@ -2,6 +2,7 @@ package analysis
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -172,30 +173,62 @@ func AnalyzeIncident(in IncidentInput) IncidentAnalysis {
 		return c != nil && (c.kinds["error_rate"] || c.kinds["latency"] || c.kinds["log_errors"] || c.kinds["new_error"])
 	}
 
-	// 1. Error origins from traces.
+	// 1. Error origins from traces. The same origin seen from several
+	// affected services counts once (at its largest share) and is described
+	// once, naming them all.
+	type originKey struct{ name, rule, via, what string }
+	type originAgg struct {
+		share    float64
+		affected []string
+	}
+	origins := map[originKey]*originAgg{}
+	var originOrder []originKey
 	for _, o := range in.Origins {
 		if o.Sampled == 0 {
 			continue
 		}
-		share := float64(o.Traces) / float64(o.Sampled)
+		if o.Peer != "" && in.Services[o.Peer] {
+			continue // a call to an instrumented service: its own spans are the origin
+		}
 		what := o.Operation
 		if o.Message != "" {
 			what += ": " + o.Message
 		}
+		k := originKey{name: o.Service, rule: "own", what: what}
 		switch {
 		case o.Peer != "":
-			c := get(o.Peer, "dependency", o.Service)
-			c.Score += 4 * share
-			c.Reasons = append(c.Reasons, fmt.Sprintf("%s of %s's failing requests start in %s's calls to %s (%s)",
-				pct(share), o.Affected, o.Service, o.Peer, what))
+			k = originKey{name: o.Peer, rule: "peer", via: o.Service, what: what}
 		case o.Downstream:
-			c := get(o.Service, "service", "")
-			c.Score += 4 * share
-			c.Reasons = append(c.Reasons, fmt.Sprintf("%s of %s's failing requests start in %s (%s)", pct(share), o.Affected, o.Service, what))
+			k.rule = "downstream"
+		}
+		a := origins[k]
+		if a == nil {
+			a = &originAgg{}
+			origins[k] = a
+			originOrder = append(originOrder, k)
+		}
+		a.share = max(a.share, float64(o.Traces)/float64(o.Sampled))
+		if !slices.Contains(a.affected, o.Affected) {
+			a.affected = append(a.affected, o.Affected)
+		}
+	}
+	for _, k := range originOrder {
+		a := origins[k]
+		sort.Strings(a.affected)
+		who := strings.Join(a.affected, ", ")
+		switch k.rule {
+		case "peer":
+			c := get(k.name, "dependency", k.via)
+			c.Score += 4 * a.share
+			c.Reasons = append(c.Reasons, fmt.Sprintf("%s of failing requests in %s start in %s's calls to %s (%s)", pct(a.share), who, k.via, k.name, k.what))
+		case "downstream":
+			c := get(k.name, "service", "")
+			c.Score += 4 * a.share
+			c.Reasons = append(c.Reasons, fmt.Sprintf("%s of failing requests in %s start in %s (%s)", pct(a.share), who, k.name, k.what))
 		default:
-			c := get(o.Service, "service", "")
-			c.Score += 3 * share
-			c.Reasons = append(c.Reasons, fmt.Sprintf("%s of its failing requests start in %s itself (%s)", pct(share), o.Service, what))
+			c := get(k.name, "service", "")
+			c.Score += 3 * a.share
+			c.Reasons = append(c.Reasons, fmt.Sprintf("%s of its own failing requests start in %s itself (%s)", pct(a.share), k.name, k.what))
 		}
 	}
 
