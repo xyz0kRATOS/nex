@@ -137,7 +137,13 @@ func TestOutageSpoolsThenRecoversWithoutLoss(t *testing.T) {
 	for i := range n {
 		_ = p.AddLogs(context.Background(), logs(string(rune('a'+i%26))+string(rune('0'+i/26))))
 	}
-	eventually(t, func() bool { return sp.Len() > 0 && p.Stats().Received["logs"] == n }, "nothing spooled during outage")
+	// Recover only once the sender has actually hit the outage: otherwise
+	// everything can spill to the spool before the first attempt, and the
+	// failing path would never run.
+	eventually(t, func() bool {
+		st := p.Stats()
+		return sp.Len() > 0 && st.Received["logs"] == n && st.ExportErrors > 0
+	}, "outage never observed")
 
 	exp.set(nil)
 	eventually(t, func() bool { _, r := exp.count(); return r >= n && sp.Len() == 0 }, "spool not drained after recovery",
