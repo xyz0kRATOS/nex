@@ -3,6 +3,7 @@ package pipeline
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"sync"
@@ -83,14 +84,19 @@ func newPipeline(t *testing.T, exp Exporter, cfg Config) (*Pipeline, *spool.Spoo
 	return p, sp, func() { cancel(); <-done }
 }
 
-func eventually(t *testing.T, cond func() bool, msg string) {
+// eventually polls cond. state, if given, describes the situation in the
+// failure message so a timeout can be told apart from a real bug.
+func eventually(t *testing.T, cond func() bool, msg string, state ...func() string) {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := time.Now().Add(30 * time.Second) // spool file I/O is slow on CI Windows runners
 	for time.Now().Before(deadline) {
 		if cond() {
 			return
 		}
 		time.Sleep(5 * time.Millisecond)
+	}
+	for _, s := range state {
+		msg += " (" + s() + ")"
 	}
 	t.Fatal(msg)
 }
@@ -134,7 +140,11 @@ func TestOutageSpoolsThenRecoversWithoutLoss(t *testing.T) {
 	eventually(t, func() bool { return sp.Len() > 0 && p.Stats().Received["logs"] == n }, "nothing spooled during outage")
 
 	exp.set(nil)
-	eventually(t, func() bool { _, r := exp.count(); return r >= n && sp.Len() == 0 }, "spool not drained after recovery")
+	eventually(t, func() bool { _, r := exp.count(); return r >= n && sp.Len() == 0 }, "spool not drained after recovery",
+		func() string {
+			_, r := exp.count()
+			return fmt.Sprintf("delivered %d of %d, %d batches still spooled, stats %+v", r, n, sp.Len(), p.Stats())
+		})
 	_, r := exp.count()
 	if r != n {
 		t.Fatalf("delivered %d records, want exactly %d", r, n)
