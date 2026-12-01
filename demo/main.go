@@ -237,6 +237,8 @@ func (p *payments) charge(w http.ResponseWriter, r *http.Request) {
 	}
 	if f.Mode == "error" && rand.Float64() < rate {
 		span := trace.SpanFromContext(ctx)
+		// Record it the way instrumented code does: an "exception" span event.
+		span.RecordError(errors.New("upstream gateway timeout after 3000ms"), trace.WithStackTrace(true))
 		span.SetStatus(codes.Error, "upstream gateway timeout")
 		p.log.ErrorContext(ctx, fmt.Sprintf("charge failed for order %s: upstream gateway timeout after 3000ms", order))
 		http.Error(w, "gateway timeout", http.StatusInternalServerError)

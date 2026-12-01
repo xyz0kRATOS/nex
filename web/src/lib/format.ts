@@ -17,6 +17,14 @@ export function fmtPct(ratio: number | null | undefined, digits = 1): string {
   return `${p.toFixed(digits)}%`;
 }
 
+/** Percentage with as many decimals as the magnitude needs (chart axes). */
+export function fmtPctAuto(ratio: number | null | undefined): string {
+  if (ratio == null || !isFinite(ratio)) return "–";
+  const p = Math.abs(ratio * 100);
+  const digits = p === 0 || p >= 10 ? 0 : p >= 1 ? 1 : p >= 0.1 ? 2 : 3;
+  return `${(ratio * 100).toFixed(digits)}%`;
+}
+
 export function fmtRate(perSec: number | null | undefined): string {
   if (perSec == null || !isFinite(perSec)) return "–";
   if (perSec === 0) return "0/s";

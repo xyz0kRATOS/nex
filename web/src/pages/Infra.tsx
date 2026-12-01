@@ -7,7 +7,7 @@ import { Page } from "../components/Layout";
 import { alignSeries, Chart } from "../components/Chart";
 import { Empty, Loading, Panel } from "../components/common";
 import { apiRange, resolveRange } from "../lib/time";
-import { fmtBytes, fmtDuration, fmtPct } from "../lib/format";
+import { fmtBytes, fmtDuration, fmtPct, fmtPctAuto } from "../lib/format";
 import { useRange } from "../lib/hooks";
 
 function last(points: [number, number][]): number | undefined {
@@ -158,7 +158,7 @@ export function InfraPage() {
               data={hostCpuChart.data}
               series={hostCpuChart.series}
               yMin={0}
-              yFormat={(v) => fmtPct(v, 0)}
+              yFormat={fmtPctAuto}
               xRange={xRange}
               spanGaps
             />
@@ -174,7 +174,7 @@ export function InfraPage() {
               data={hostMemChart.data}
               series={hostMemChart.series}
               yMin={0}
-              yFormat={(v) => fmtPct(v, 0)}
+              yFormat={fmtPctAuto}
               xRange={xRange}
               spanGaps
             />

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { errClass, fmtBytes, fmtMs, fmtNum, fmtPct, fmtRate, fmtUnit } from "./format";
+import { errClass, fmtBytes, fmtMs, fmtNum, fmtPct, fmtPctAuto, fmtRate, fmtUnit } from "./format";
 import { apiRange, durationMs, parseRange, resolveRange, stepFor } from "./time";
 import { alignSeries } from "../components/chartData";
 import { safeRedirect } from "./redirect";
@@ -23,6 +23,13 @@ describe("format", () => {
     expect(fmtBytes(512)).toBe("512 B");
     expect(fmtUnit(0.5, "1")).toBe("50.0%");
     expect(fmtUnit(1024 * 1024, "By")).toBe("1.0 MiB");
+  });
+  it("adapts percentage precision for axes", () => {
+    expect(fmtPctAuto(0)).toBe("0%");
+    expect(fmtPctAuto(0.0005)).toBe("0.050%");
+    expect(fmtPctAuto(0.001)).toBe("0.10%");
+    expect(fmtPctAuto(0.025)).toBe("2.5%");
+    expect(fmtPctAuto(0.4)).toBe("40%");
   });
   it("colours error rates", () => {
     expect(errClass(0.1)).toBe("err");

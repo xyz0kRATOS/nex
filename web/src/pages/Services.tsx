@@ -134,7 +134,11 @@ export function ServicesPage() {
 
       {edges.data && edges.data.edges.length > 0 && (
         <div style={{ marginTop: 12 }}>
-          <Panel title="Dependencies" sub="calls between services (the graph view comes in M6)" bodyClass="">
+          <Panel
+            title="Dependencies"
+            sub="calls between services, measured by the caller; click one for its history (graph view in M6)"
+            bodyClass=""
+          >
             <table className="data">
               <thead>
                 <tr>
@@ -149,7 +153,22 @@ export function ServicesPage() {
               </thead>
               <tbody>
                 {edges.data.edges.map((e) => (
-                  <tr key={e.parent + "→" + e.child}>
+                  <tr
+                    key={e.parent + "→" + e.child}
+                    className="clickable"
+                    onClick={() =>
+                      void navigate({
+                        to: "/dependencies",
+                        search: (p: Record<string, unknown>) => ({
+                          range: p.range,
+                          from: p.from,
+                          to: p.to,
+                          parent: e.parent,
+                          child: e.child,
+                        }),
+                      })
+                    }
+                  >
                     <td className="mono">{e.parent}</td>
                     <td className="mono">→ {e.child}</td>
                     <td className="num">{fmtNum(e.calls)}</td>

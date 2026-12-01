@@ -1,14 +1,15 @@
-import { useMemo, useState, type FormEvent } from "react";
+import { Fragment, useMemo, useState, type FormEvent } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate, useParams } from "@tanstack/react-router";
 import { api } from "../api/client";
 import type { ServiceSummary, Span, TraceDetail, TraceSummary } from "../api/types";
 import { Page } from "../components/Layout";
-import { Empty, ErrorBox, Loading, Panel, Severity } from "../components/common";
+import { Empty, ErrorBox, Loading, Panel, Severity, Stat } from "../components/common";
+import { Waterfall } from "../components/Waterfall";
 import { apiRange } from "../lib/time";
 import { fmtMs, fmtTime } from "../lib/format";
+import { exceptionOf } from "../lib/waterfall";
 import { useRange, useSearchParams, useSetSearch } from "../lib/hooks";
-import { paletteColor } from "../components/Chart";
 
 export function TracesPage() {
   const { range, refetchInterval } = useRange();
@@ -17,11 +18,14 @@ export function TracesPage() {
   const navigate = useNavigate();
   const str = (k: string) => (typeof search[k] === "string" ? (search[k] as string) : "");
   const [minDur, setMinDur] = useState(str("min_duration"));
+  const [name, setName] = useState(str("name"));
   const r = apiRange(range);
   const params = {
     service: str("service"),
     min_duration: str("min_duration"),
+    name: str("name"),
     errors: search.errors ? "true" : "",
+    sort: search.sort === "duration" ? "duration" : "",
   };
   const traces = useQuery({
     queryKey: ["traces", params, r],
@@ -32,6 +36,7 @@ export function TracesPage() {
     queryKey: ["services", r],
     queryFn: () => api.get<{ services: ServiceSummary[] }>("/services", r),
   });
+  const maxDur = Math.max(1, ...(traces.data?.traces ?? []).map((t) => t.duration_ms));
 
   return (
     <Page title="Traces">
@@ -39,7 +44,7 @@ export function TracesPage() {
         className="toolbar"
         onSubmit={(e: FormEvent) => {
           e.preventDefault();
-          setSearch({ min_duration: minDur || undefined });
+          setSearch({ min_duration: minDur || undefined, name: name || undefined });
         }}
       >
         <select
@@ -54,6 +59,13 @@ export function TracesPage() {
             </option>
           ))}
         </select>
+        <input
+          className="input"
+          style={{ width: 190 }}
+          placeholder="root operation, e.g. GET /api/*"
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+        />
         <input
           className="input"
           style={{ width: 150 }}
@@ -72,8 +84,25 @@ export function TracesPage() {
         <button className="btn" type="submit">
           Apply
         </button>
+        <span className="spacer" style={{ flex: 1 }} />
+        <div className="btn-group">
+          <button
+            type="button"
+            className={`btn ${params.sort ? "" : "active"}`}
+            onClick={() => setSearch({ sort: undefined })}
+          >
+            Newest
+          </button>
+          <button
+            type="button"
+            className={`btn ${params.sort ? "active" : ""}`}
+            onClick={() => setSearch({ sort: "duration" })}
+          >
+            Slowest
+          </button>
+        </div>
       </form>
-      <Panel title="Traces" sub="newest first" bodyClass="">
+      <Panel title="Traces" sub={params.sort ? "slowest first" : "newest first"} bodyClass="">
         {traces.isPending ? (
           <Loading />
         ) : traces.error ? (
@@ -86,7 +115,9 @@ export function TracesPage() {
               <tr>
                 <th>Start</th>
                 <th>Root</th>
-                <th className="num">Duration</th>
+                <th className="num" style={{ width: "28%" }}>
+                  Duration
+                </th>
                 <th className="num">Spans</th>
                 <th className="num">Errors</th>
               </tr>
@@ -101,9 +132,24 @@ export function TracesPage() {
                   <td className="mono faint nowrap">{fmtTime(t.start)}</td>
                   <td>
                     <span className="mono">{t.root_service || "?"}</span>{" "}
-                    <span className="muted">{t.root_name}</span>
+                    <span className="muted">{t.root_name || "(root span not received)"}</span>
                   </td>
-                  <td className="num">{fmtMs(t.duration_ms)}</td>
+                  <td className="num">
+                    <span style={{ display: "inline-flex", gap: 8, alignItems: "center", width: "100%" }}>
+                      <span style={{ flex: 1, height: 6, background: "var(--bg-hover)", borderRadius: 3 }}>
+                        <span
+                          style={{
+                            display: "block",
+                            height: "100%",
+                            width: `${(t.duration_ms / maxDur) * 100}%`,
+                            background: t.errors ? "var(--err)" : "var(--accent)",
+                            borderRadius: 3,
+                          }}
+                        />
+                      </span>
+                      <span style={{ width: 64 }}>{fmtMs(t.duration_ms)}</span>
+                    </span>
+                  </td>
                   <td className="num">{t.spans}</td>
                   <td className={`num ${t.errors ? "err" : "faint"}`}>{t.errors}</td>
                 </tr>
@@ -116,40 +162,20 @@ export function TracesPage() {
   );
 }
 
-interface Row {
-  span: Span;
-  depth: number;
-}
-
-/** Order spans depth-first under their parents. */
-function treeOrder(spans: Span[]): Row[] {
-  const byParent = new Map<string, Span[]>();
-  const ids = new Set(spans.map((s) => s.span_id));
-  for (const s of spans) {
-    const p = s.parent_span_id && ids.has(s.parent_span_id) ? s.parent_span_id : "";
-    byParent.set(p, [...(byParent.get(p) ?? []), s]);
-  }
-  const out: Row[] = [];
-  const walk = (parent: string, depth: number) => {
-    for (const s of (byParent.get(parent) ?? []).sort((a, b) => Date.parse(a.start) - Date.parse(b.start))) {
-      out.push({ span: s, depth });
-      walk(s.span_id, depth + 1);
-    }
-  };
-  walk("", 0);
-  return out;
-}
-
 export function TracePage() {
   const { id } = useParams({ strict: false }) as { id: string };
   const trace = useQuery({ queryKey: ["trace", id], queryFn: () => api.get<TraceDetail>(`/traces/${id}`) });
   const [sel, setSel] = useState<string | null>(null);
-  const rows = useMemo(() => treeOrder(trace.data?.spans ?? []), [trace.data]);
-  const services = useMemo(() => Array.from(new Set(rows.map((r) => r.span.service))), [rows]);
-  const t0 = rows.length ? Math.min(...rows.map((r) => Date.parse(r.span.start))) : 0;
-  const t1 = rows.length ? Math.max(...rows.map((r) => Date.parse(r.span.start) + r.span.duration_ms)) : 1;
-  const total = Math.max(1, t1 - t0);
-  const selected = rows.find((r) => r.span.span_id === sel)?.span;
+  const data = trace.data;
+  const a = data?.analysis;
+  const byId = useMemo(() => new Map((data?.spans ?? []).map((s) => [s.span_id, s])), [data]);
+  const selected =
+    (sel && byId.get(sel)) || (a?.error_origins[0] && byId.get(a.error_origins[0])) || data?.spans[0];
+  const errorSpans = (data?.spans ?? []).filter(
+    (s) => s.status === "error" || (s.http_status ?? 0) >= 500,
+  ).length;
+  const services = new Set((data?.spans ?? []).map((s) => s.service));
+  const root = a?.roots[0] ? byId.get(a.roots[0]) : undefined;
 
   return (
     <Page
@@ -160,7 +186,7 @@ export function TracePage() {
             Traces
           </Link>
           <span className="faint">/</span>
-          <span className="mono">{id}</span>
+          <span className="mono truncate">{id}</span>
         </>
       }
     >
@@ -168,88 +194,63 @@ export function TracePage() {
         <Loading />
       ) : trace.error ? (
         <ErrorBox error={trace.error} />
-      ) : (
+      ) : data && a ? (
         <div className="grid" style={{ gap: 12 }}>
-          <Panel
-            title="Spans"
-            sub={`${rows.length} spans · ${services.length} services · ${fmtMs(total)} · the full waterfall view arrives in M5`}
-            bodyClass=""
-          >
-            <table className="data">
-              <tbody>
-                {rows.map(({ span: s, depth }) => {
-                  const left = ((Date.parse(s.start) - t0) / total) * 100;
-                  const width = Math.max(0.3, (s.duration_ms / total) * 100);
-                  const color =
-                    s.status === "error" ? "var(--err)" : paletteColor(services.indexOf(s.service));
-                  return (
-                    <tr
-                      key={s.span_id}
-                      className={`clickable ${sel === s.span_id ? "expanded" : ""}`}
-                      onClick={() => setSel(s.span_id)}
-                    >
-                      <td style={{ width: "38%", paddingLeft: 12 + depth * 16 }} className="truncate">
-                        <span className="dot" style={{ background: color, marginRight: 6 }} />
-                        <span className="mono">{s.service}</span> <span className="muted">{s.name}</span>
-                      </td>
-                      <td>
-                        <div style={{ position: "relative", height: 14 }}>
-                          <div
-                            style={{
-                              position: "absolute",
-                              left: `${left}%`,
-                              width: `${width}%`,
-                              height: 14,
-                              background: color,
-                              borderRadius: 3,
-                              opacity: 0.85,
-                            }}
-                          />
-                        </div>
-                      </td>
-                      <td className="num nowrap" style={{ width: 80 }}>
-                        {fmtMs(s.duration_ms)}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </Panel>
-          {selected && (
-            <Panel title={<span className="mono">{selected.name}</span>} sub={selected.service}>
-              <div className="log-detail">
-                {(
-                  [
-                    ["kind", selected.kind],
-                    [
-                      "status",
-                      selected.status + (selected.status_message ? `: ${selected.status_message}` : ""),
-                    ],
-                    ["start", new Date(selected.start).toISOString()],
-                    ["duration", fmtMs(selected.duration_ms)],
-                    ...(selected.http_status ? [["http status", String(selected.http_status)]] : []),
-                    ...(selected.peer ? [["peer", selected.peer]] : []),
-                    ...(selected.resource.host ? [["host", selected.resource.host]] : []),
-                    ...Object.entries(selected.attributes ?? {}).map(([k, v]) => [`attr.${k}`, v]),
-                  ] as [string, string][]
-                ).map(([k, v]) => (
-                  <span key={k} style={{ display: "contents" }}>
-                    <span className="k">{k}</span>
-                    <span style={{ wordBreak: "break-all" }}>{v}</span>
-                  </span>
-                ))}
-              </div>
-            </Panel>
+          <div className="grid cols-4">
+            <Stat
+              label="Duration"
+              value={fmtMs(a.duration_ms)}
+              hint={root ? `${root.service} ${root.name}` : "root span not received"}
+            />
+            <Stat label="Spans" value={data.spans.length} hint={`${services.size} services`} />
+            <Stat
+              label="Errors"
+              value={errorSpans}
+              cls={errorSpans ? "err" : ""}
+              hint={
+                a.error_origins.length
+                  ? `started in ${a.error_origins.map((o) => byId.get(o)?.service).join(", ")}`
+                  : "no failing spans"
+              }
+            />
+            <Stat
+              label="Hot spot"
+              value={a.slowest ? fmtMs(a.self_ms[a.slowest]) : "–"}
+              hint={
+                a.slowest ? `${byId.get(a.slowest)?.service} ${byId.get(a.slowest)?.name} (self time)` : ""
+              }
+            />
+          </div>
+          {a.roots.length > 1 && (
+            <div className="help warn">
+              {a.roots.length} spans have no parent in this trace: some spans were not received (sampling, an
+              uninstrumented hop, or still in flight).
+            </div>
           )}
+
+          <Panel title="Waterfall" bodyClass="">
+            <Waterfall
+              spans={data.spans}
+              analysis={a}
+              selected={selected?.span_id ?? null}
+              onSelect={setSel}
+            />
+          </Panel>
+
+          {selected && <SpanDetail span={selected} trace={data} />}
+
           <Panel title="Logs in this trace" sub="records carrying this trace id" bodyClass="">
-            {!trace.data.logs.length ? (
+            {!data.logs.length ? (
               <Empty>No logs carry this trace id.</Empty>
             ) : (
               <table className="data log-table">
                 <tbody>
-                  {trace.data.logs.map((l, i) => (
-                    <tr key={i}>
+                  {data.logs.map((l, i) => (
+                    <tr
+                      key={i}
+                      className={`clickable ${l.span_id && l.span_id === selected?.span_id ? "expanded" : ""}`}
+                      onClick={() => l.span_id && byId.has(l.span_id) && setSel(l.span_id)}
+                    >
                       <td className="time">{fmtTime(l.time, false)}</td>
                       <td>
                         <Severity text={l.severity} />
@@ -263,7 +264,125 @@ export function TracePage() {
             )}
           </Panel>
         </div>
-      )}
+      ) : null}
     </Page>
+  );
+}
+
+function SpanDetail({ span, trace }: { span: Span; trace: TraceDetail }) {
+  const a = trace.analysis;
+  const ex = exceptionOf(span);
+  const logs = trace.logs.filter((l) => l.span_id === span.span_id);
+  const isOrigin = a.error_origins.includes(span.span_id);
+  const rows: [string, string][] = [
+    ["service", span.service],
+    ["kind", span.kind],
+    ["status", span.status + (span.status_message ? `: ${span.status_message}` : "")],
+    ["start", new Date(span.start).toISOString()],
+    ["duration", fmtMs(span.duration_ms)],
+    ["self time", fmtMs(a.self_ms[span.span_id])],
+    ["on critical path", fmtMs(a.critical_ms[span.span_id] ?? 0)],
+    ...(span.http_status ? ([["http status", String(span.http_status)]] as [string, string][]) : []),
+    ...(span.peer ? ([["peer", span.peer]] as [string, string][]) : []),
+    ...(span.resource.host ? ([["host", span.resource.host]] as [string, string][]) : []),
+    ...(span.resource.container_name
+      ? ([["container", span.resource.container_name]] as [string, string][])
+      : []),
+    ["span id", span.span_id],
+    ...Object.entries(span.attributes ?? {}).map(([k, v]) => [`attr.${k}`, v] as [string, string]),
+  ];
+  return (
+    <Panel
+      title={
+        <>
+          <span className="mono">{span.name}</span>
+          {isOrigin && <span className="badge sev-ERROR">error origin</span>}
+        </>
+      }
+      sub={span.service}
+      actions={
+        <Link
+          to="/logs"
+          search={{
+            q: `service:${span.service}`,
+            from: Date.parse(span.start) - 60_000,
+            to: Date.parse(span.start) + 60_000,
+          }}
+          className="help"
+        >
+          {span.service} logs around this time →
+        </Link>
+      }
+    >
+      {isOrigin && (
+        <div className="help" style={{ marginBottom: 8 }}>
+          This span failed and none of its children did, so this is where the error started; failing spans
+          above it only passed it on.
+        </div>
+      )}
+      {ex && (
+        <div style={{ marginBottom: 10 }}>
+          <span className="err mono">
+            {ex.type ?? "exception"}
+            {ex.message ? `: ${ex.message}` : ""}
+          </span>
+          {ex.stacktrace && <pre className="stack">{ex.stacktrace}</pre>}
+        </div>
+      )}
+      <div className="log-detail">
+        {rows.map(([k, v]) => (
+          <Fragment key={k}>
+            <span className="k">{k}</span>
+            <span style={{ wordBreak: "break-all" }}>{v}</span>
+          </Fragment>
+        ))}
+      </div>
+      {(span.events?.length ?? 0) > 0 && (
+        <>
+          <div className="help" style={{ margin: "10px 0 4px" }}>
+            Events
+          </div>
+          <div className="log-detail">
+            {span.events!.map((e, i) => (
+              <Fragment key={i}>
+                <span className="k">+{fmtMs((e.time - Date.parse(span.start) * 1e6) / 1e6)}</span>
+                <span>
+                  {e.name}
+                  {e.attrs && Object.keys(e.attrs).length > 0 && (
+                    <span className="faint">
+                      {" "}
+                      {Object.entries(e.attrs)
+                        .filter(([k]) => k !== "exception.stacktrace")
+                        .map(([k, v]) => `${k}=${v}`)
+                        .join(" ")}
+                    </span>
+                  )}
+                </span>
+              </Fragment>
+            ))}
+          </div>
+        </>
+      )}
+      {logs.length > 0 && (
+        <>
+          <div className="help" style={{ margin: "10px 0 4px" }}>
+            Logs from this span
+          </div>
+          <table className="data log-table">
+            <tbody>
+              {logs.map((l, i) => (
+                <tr key={i}>
+                  <td className="time">{fmtTime(l.time, false)}</td>
+                  <td>
+                    <Severity text={l.severity} />
+                  </td>
+                  <td className="body">{l.body}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </>
+      )}
+    </Panel>
   );
 }

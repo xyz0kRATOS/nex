@@ -113,13 +113,53 @@ export interface Span {
   http_status?: number;
   peer?: string;
   attributes?: Record<string, string>;
+  events?: SpanEvent[];
   resource: Resource;
+}
+
+export interface Segment {
+  span_id: string;
+  start_ms: number;
+  end_ms: number;
+}
+
+export interface TraceAnalysis {
+  duration_ms: number;
+  critical_path: Segment[];
+  critical_ms: Record<string, number>;
+  self_ms: Record<string, number>;
+  error_origins: string[];
+  roots: string[];
+  slowest?: string;
+}
+
+export interface SpanEvent {
+  name: string;
+  time: number;
+  attrs?: Record<string, string>;
 }
 
 export interface TraceDetail {
   trace_id: string;
   spans: Span[];
   logs: LogEntry[];
+  analysis: TraceAnalysis;
+}
+
+export interface ErrorOrigin {
+  service: string;
+  operation: string;
+  peer?: string;
+  message?: string;
+  traces: number;
+  example_trace: string;
+  downstream: boolean;
+}
+
+export interface ErrorOriginsResult {
+  service: string;
+  sampled_traces: number;
+  origins: ErrorOrigin[];
 }
 
 export interface MetricName {

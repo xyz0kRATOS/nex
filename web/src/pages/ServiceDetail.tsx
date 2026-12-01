@@ -4,10 +4,21 @@ import { Link, useParams } from "@tanstack/react-router";
 import { api } from "../api/client";
 import type { ErrorGroup, LogResult, MetricResult, NexEvent, REDPoint, ServiceSummary } from "../api/types";
 import { Page } from "../components/Layout";
+import { ErrorOrigins, ServiceDeps } from "../components/ServiceDeps";
 import { alignSeries, Chart } from "../components/Chart";
 import { Empty, ErrorBox, Loading, Panel, Severity, Stat } from "../components/common";
 import { apiRange, resolveRange, stepFor } from "../lib/time";
-import { errClass, fmtAgo, fmtBytes, fmtMs, fmtNum, fmtPct, fmtRate, fmtTime } from "../lib/format";
+import {
+  errClass,
+  fmtAgo,
+  fmtBytes,
+  fmtMs,
+  fmtNum,
+  fmtPct,
+  fmtRate,
+  fmtTime,
+  fmtPctAuto,
+} from "../lib/format";
 import { useRange } from "../lib/hooks";
 
 export function ServiceDetailPage() {
@@ -165,7 +176,7 @@ export function ServiceDetailPage() {
               data={redData.errRate}
               series={[{ label: "errors", color: "var(--err)", fill: true }]}
               yMin={0}
-              yFormat={(v) => fmtPct(v, 0)}
+              yFormat={fmtPctAuto}
               xRange={xRange}
               markers={markers}
               onSelect={onSelect}
@@ -198,7 +209,7 @@ export function ServiceDetailPage() {
               data={cpuChart.data}
               series={cpuChart.series}
               yMin={0}
-              yFormat={(v) => fmtPct(v, 0)}
+              yFormat={fmtPctAuto}
               xRange={xRange}
               markers={markers}
               spanGaps
@@ -224,6 +235,13 @@ export function ServiceDetailPage() {
             <Empty>No container metrics for this service.</Empty>
           )}
         </Panel>
+      </div>
+
+      <div style={{ marginBottom: 12 }}>
+        <ErrorOrigins name={name} r={r} refetchInterval={refetchInterval} />
+      </div>
+      <div style={{ marginBottom: 12 }}>
+        <ServiceDeps name={name} r={r} refetchInterval={refetchInterval} />
       </div>
 
       <div className="grid cols-2">
