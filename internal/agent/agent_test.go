@@ -49,6 +49,14 @@ func start(t *testing.T, cfg config.Config) (cancel func() error) {
 	ctx, c := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- Run(ctx, config.Loaded{Config: cfg}, slog.New(slog.NewTextHandler(io.Discard, nil))) }()
+	// Fail fast with the real reason if the agent exits on its own (e.g. a
+	// port it could not bind), instead of timing out later.
+	select {
+	case err := <-done:
+		c()
+		t.Fatalf("agent exited during startup: %v", err)
+	case <-time.After(300 * time.Millisecond):
+	}
 	return func() error {
 		c()
 		select {
@@ -63,7 +71,7 @@ func start(t *testing.T, cfg config.Config) (cancel func() error) {
 
 func waitFor(t *testing.T, what string, cond func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := time.Now().Add(30 * time.Second) // generous for slow CI runners
 	for time.Now().Before(deadline) {
 		if cond() {
 			return
@@ -139,6 +147,10 @@ func TestAgentBuffersDuringOutage(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer srv.Stop()
+	// Same data dir (the spool), fresh listen ports: re-binding the ports the
+	// first run just released can fail on slow Windows runners.
+	cfg.Agent.HealthListen = freeAddr(t)
+	cfg.Agent.Receivers.OTLP.GRPCListen, cfg.Agent.Receivers.OTLP.HTTPListen = freeAddr(t), freeAddr(t)
 	stop = start(t, cfg)
 	defer func() { _ = stop() }()
 	waitFor(t, "spooled lines after recovery", func() bool { return srv.Counts().LogRecords >= 50 })
