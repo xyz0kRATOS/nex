@@ -105,6 +105,10 @@ type Pipeline struct {
 
 	in    chan input
 	queue chan batch
+	// spooled wakes an idle sender when a batch is written to the spool.
+	// Without it, a batch spilled while the sender waits on an empty queue
+	// would sit on disk until the next batch arrived.
+	spooled chan struct{}
 
 	received [4]atomic.Int64
 	sent     [4]atomic.Int64
@@ -130,8 +134,9 @@ func New(cfg Config, exp Exporter, sp *spool.Spool, log *slog.Logger) *Pipeline 
 	}
 	p := &Pipeline{
 		cfg: cfg, exp: exp, spool: sp, log: log,
-		in:    make(chan input, 256),
-		queue: make(chan batch, cfg.QueueSize),
+		in:      make(chan input, 256),
+		queue:   make(chan batch, cfg.QueueSize),
+		spooled: make(chan struct{}, 1),
 	}
 	p.lastErr.Store("")
 	return p
@@ -321,6 +326,11 @@ func (p *Pipeline) toSpool(b batch) {
 	if err := p.spool.Put(uint8(b.sig), b.items, b.payload); err != nil {
 		p.log.Error("spool write failed; batch lost", "signal", b.sig, "items", b.items, "err", err)
 		p.dropped.Add(int64(b.items))
+		return
+	}
+	select {
+	case p.spooled <- struct{}{}:
+	default: // a wake-up is already pending
 	}
 }
 
@@ -398,6 +408,8 @@ func (p *Pipeline) sender(ctx context.Context) {
 		} else {
 			select {
 			case b, ok = <-p.queue:
+			case <-p.spooled:
+				continue // something reached the spool: send it from the top of the loop
 			case <-ctx.Done():
 				continue
 			}

@@ -202,3 +202,28 @@ func TestAddRespectsContext(t *testing.T) {
 		t.Fatalf("want ErrBusy, got %v", err)
 	}
 }
+
+// A batch that reaches the spool while the sender is idle must still be
+// sent without waiting for new traffic. This is what CI caught: the batcher
+// spilled a batch (queue full) whose spool write finished just after the
+// sender had found the spool empty and gone idle, so it sat there.
+func TestSpooledWhileIdleIsSent(t *testing.T) {
+	exp := &fakeExporter{}
+	p, sp, stop := newPipeline(t, exp, Config{MaxItems: 1000, MaxWait: time.Hour})
+	defer stop()
+	time.Sleep(50 * time.Millisecond) // sender is now idle, waiting for batches
+
+	payload := mustEncodeLogs(t, "late spill")
+	p.toSpool(batch{sig: Logs, items: 1, payload: payload})
+	eventually(t, func() bool { _, r := exp.count(); return r == 1 && sp.Len() == 0 }, "spooled batch not sent while idle",
+		func() string { _, r := exp.count(); return fmt.Sprintf("delivered %d, spooled %d", r, sp.Len()) })
+}
+
+func mustEncodeLogs(t *testing.T, body string) []byte {
+	t.Helper()
+	b, err := proto.Marshal(&collogspb.ExportLogsServiceRequest{ResourceLogs: logs(body)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
