@@ -1,0 +1,7 @@
+.git
+bin
+dist
+data
+web/node_modules
+**/*.db
+coverage.*

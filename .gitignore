@@ -1,0 +1,28 @@
+# build output
+/bin/
+/dist/
+/coverage.out
+/coverage.html
+
+# local runtime data and config
+/data/
+/nex.yaml
+*.db
+*.db-shm
+*.db-wal
+
+# web (M4)
+/web/node_modules/
+/web/dist/
+
+# editors / OS
+.idea/
+.vscode/
+*.swp
+.DS_Store
+Thumbs.db
+
+# never commit secrets
+.env
+.env.*
+!.env.example
