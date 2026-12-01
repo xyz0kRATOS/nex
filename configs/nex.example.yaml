@@ -1,0 +1,77 @@
+# nex.yaml: one file for nex-server and nex-agent. Every value shown is the
+# default; delete what you don't change. Any field can also be set with an
+# environment variable: NEX_ + the upper-cased path joined by "_", e.g.
+#   server.http.listen        -> NEX_SERVER_HTTP_LISTEN
+#   agent.server.token        -> NEX_AGENT_SERVER_TOKEN
+# Precedence: defaults < this file < environment.
+#
+# Durations accept s, m, h and d (e.g. 90s, 12h, 7d, 1d12h).
+# Sizes accept B, KB, MB, GB and KiB, MiB, GiB.
+
+log:
+  level: info # debug | info | warn | error
+  format: json # json | text
+
+server:
+  http:
+    # Dashboard, REST API and OTLP/HTTP (/v1/logs, /v1/metrics, /v1/traces).
+    listen: ":8080"
+    tls:
+      # Set both to serve HTTPS directly; or use the compose "tls" profile (Caddy).
+      cert_file: ""
+      key_file: ""
+  otlp:
+    # OTLP/gRPC ingest for agents and SDKs.
+    grpc_listen: ":4317"
+  # On Windows the default is %ProgramData%\nex\server.
+  data_dir: /var/lib/nex
+  retention:
+    logs: 7d
+    traces: 3d
+    metrics_raw: 7d # full-resolution points
+    metrics_1m: 30d # 1-minute rollups
+    metrics_1h: 365d # 1-hour rollups
+  auth:
+    # Creates the first admin on an empty database. Leave the password empty to
+    # have a random one generated and printed once in the server log.
+    bootstrap_admin_email: admin@localhost
+    bootstrap_admin_password: ""
+    session_ttl: 7d
+
+agent:
+  server:
+    endpoint: localhost:4317 # nex-server OTLP/gRPC host:port
+    token: "" # ingest token from `nexctl token create --kind ingest`
+    insecure: false # plaintext; only on a trusted network such as a compose network
+    ca_file: "" # custom CA for a self-signed server certificate
+  # Loopback only by default. Must not clash with the receiver ports below.
+  health_listen: 127.0.0.1:13133
+  # Disk spool and file-tail checkpoints. Windows: %ProgramData%\nex\agent.
+  data_dir: /var/lib/nex-agent
+  receivers:
+    otlp:
+      # Apps on this host send OTLP here; the agent enriches and forwards it.
+      # If nex-server runs on the same host network, move these ports (e.g.
+      # 14317/14318) because the server already uses 4317.
+      enabled: true
+      grpc_listen: 127.0.0.1:4317
+      http_listen: 127.0.0.1:4318
+  collectors:
+    host:
+      enabled: true
+      interval: 10s
+      root_path: "" # e.g. /hostfs when running in a container with / mounted there
+    docker:
+      enabled: true
+      endpoint: "" # empty = unix:///var/run/docker.sock or npipe:////./pipe/docker_engine
+      interval: 10s
+    files: []
+    # files:
+    #   - include: ["/var/log/myapp/*.log"]
+    #     exclude: ["/var/log/myapp/*.gz"]
+    #     service: myapp
+  pipeline:
+    batch_max_items: 2048
+    batch_max_wait: 2s
+    spool_max_bytes: 256MiB # disk buffer while the server is unreachable; oldest data dropped first
+  resource: {} # extra attributes on everything this agent sends, e.g. {env: prod}
