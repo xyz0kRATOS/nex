@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -64,6 +65,13 @@ func Run(ctx context.Context, l config.Loaded, log *slog.Logger) error {
 	sp, err := spool.Open(filepath.Join(cfg.DataDir, "spool"), int64(cfg.Pipeline.SpoolMaxBytes))
 	if err != nil {
 		return fmt.Errorf("open spool: %w", err)
+	}
+	if cfg.Server.Token == "" && cfg.Server.TokenFile != "" {
+		b, err := os.ReadFile(cfg.Server.TokenFile)
+		if err != nil {
+			return fmt.Errorf("read agent.server.token_file: %w", err)
+		}
+		cfg.Server.Token = strings.TrimSpace(string(b))
 	}
 	exp, err := exporter.New(cfg.Server, "nex-agent/"+version.Version)
 	if err != nil {

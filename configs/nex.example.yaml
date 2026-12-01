@@ -37,11 +37,15 @@ server:
     bootstrap_admin_email: admin@localhost
     bootstrap_admin_password: ""
     session_ttl: 7d
+    # If set, the server creates an ingest token for a co-located agent on
+    # first start and writes it here (used by the bundled compose agent).
+    agent_token_file: ""
 
 agent:
   server:
     endpoint: localhost:4317 # nex-server OTLP/gRPC host:port
     token: "" # ingest token from `nexctl token create --kind ingest`
+    token_file: "" # read the token from this file when token is empty
     insecure: false # plaintext; only on a trusted network such as a compose network
     ca_file: "" # custom CA for a self-signed server certificate
   # Loopback only by default. Must not clash with the receiver ports below.

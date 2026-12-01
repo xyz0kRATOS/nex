@@ -69,6 +69,10 @@ type AuthConfig struct {
 	BootstrapAdminEmail    string   `yaml:"bootstrap_admin_email"`
 	BootstrapAdminPassword string   `yaml:"bootstrap_admin_password" secret:"true"`
 	SessionTTL             Duration `yaml:"session_ttl"`
+	// AgentTokenFile, if set, makes the server create an ingest token for a
+	// co-located agent on first start and write it to this file (the bundled
+	// compose agent reads it from a shared volume).
+	AgentTokenFile string `yaml:"agent_token_file"`
 }
 
 // AgentConfig configures nex-agent.
@@ -86,8 +90,10 @@ type AgentConfig struct {
 type AgentServer struct {
 	Endpoint string `yaml:"endpoint"` // host:port of nex-server OTLP/gRPC
 	Token    string `yaml:"token" secret:"true"`
-	Insecure bool   `yaml:"insecure"` // plaintext gRPC; only for trusted networks (e.g. a compose network)
-	CAFile   string `yaml:"ca_file"`
+	// TokenFile is read when Token is empty (e.g. a token provisioned by the server).
+	TokenFile string `yaml:"token_file"`
+	Insecure  bool   `yaml:"insecure"` // plaintext gRPC; only for trusted networks (e.g. a compose network)
+	CAFile    string `yaml:"ca_file"`
 }
 
 // AgentReceivers are inbound data paths.
