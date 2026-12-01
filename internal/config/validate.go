@@ -41,8 +41,11 @@ func (c *Config) ValidateServer() error {
 		name string
 		v    Duration
 	}{
-		{"logs", r.Logs}, {"traces", r.Traces}, {"metrics_raw", r.MetricsRaw},
-		{"metrics_1m", r.Metrics1m}, {"metrics_1h", r.Metrics1h},
+		{"logs", r.Logs},
+		{"traces", r.Traces},
+		{"metrics_raw", r.MetricsRaw},
+		{"metrics_1m", r.Metrics1m},
+		{"metrics_1h", r.Metrics1h},
 	} {
 		if d.v.Std() < time.Hour {
 			errs = append(errs, fmt.Errorf("server.retention.%s: must be at least 1h (got %s)", d.name, d.v))

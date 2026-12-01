@@ -1,0 +1,84 @@
+# Task runner (https://taskfile.dev). Install: go install github.com/go-task/task/v3/cmd/task@v3.54.0
+version: "3"
+
+vars:
+  PKG: github.com/xyz0kRATOS/nex/internal/version
+  VERSION:
+    sh: git describe --tags --always --dirty 2>/dev/null || echo dev
+  COMMIT:
+    sh: git rev-parse --short HEAD 2>/dev/null || echo unknown
+  DATE: '{{now | date "2006-01-02T15:04:05Z07:00"}}'
+  LDFLAGS: -s -w -X {{.PKG}}.Version={{.VERSION}} -X {{.PKG}}.Commit={{.COMMIT}} -X {{.PKG}}.Date={{.DATE}}
+
+tasks:
+  default:
+    desc: List tasks
+    cmds: [task --list]
+    silent: true
+
+  build:
+    desc: Build nex-server, nex-agent and nexctl into ./bin
+    env: {CGO_ENABLED: "0"}
+    cmds:
+      - go build -trimpath -ldflags "{{.LDFLAGS}}" -o bin/ ./cmd/...
+
+  test:
+    desc: Run unit and integration tests
+    cmds:
+      - go test ./...
+
+  test:race:
+    desc: Run tests with the race detector (needs cgo; used in Linux CI)
+    env: {CGO_ENABLED: "1"}
+    cmds:
+      - go test -race ./...
+
+  cover:
+    desc: Run tests with coverage and print a per-function summary
+    cmds:
+      - go test -coverprofile=coverage.out ./...
+      - go tool cover -func=coverage.out
+
+  lint:
+    desc: Run golangci-lint (install v2.15.0)
+    cmds:
+      - golangci-lint run
+
+  fmt:
+    desc: Format code (gofumpt + goimports)
+    cmds:
+      - golangci-lint fmt
+
+  tidy:
+    desc: Tidy go.mod
+    cmds:
+      - go mod tidy
+
+  check:
+    desc: Everything CI checks locally
+    cmds:
+      - task: lint
+      - task: test
+      - docker compose config -q
+
+  docker:
+    desc: Build container images
+    cmds:
+      - docker compose build --build-arg VERSION={{.VERSION}} --build-arg COMMIT={{.COMMIT}} --build-arg DATE={{.DATE}}
+
+  up:
+    desc: Build and start the stack, waiting until healthy
+    cmds:
+      - task: docker
+      - docker compose up -d --wait
+
+  down:
+    desc: Stop the stack (volumes are kept)
+    cmds:
+      - docker compose down
+
+  clean:
+    desc: Remove build output
+    cmds:
+      - go clean -testcache
+      - '{{if eq OS "windows"}}powershell -NoProfile -Command "Remove-Item -Recurse -Force -ErrorAction SilentlyContinue bin,dist,coverage.out"{{else}}rm -rf bin dist coverage.out{{end}}'

@@ -2,7 +2,6 @@ package server
 
 import (
 	"context"
-	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -74,5 +73,5 @@ func waitOK(t *testing.T, url string) {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	t.Fatal(fmt.Sprintf("%s never became healthy", url))
+	t.Fatalf("%s never became healthy", url)
 }

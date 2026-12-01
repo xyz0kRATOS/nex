@@ -185,7 +185,7 @@ func probe(url string) error {
 
 // Serve runs srv until ctx is cancelled, then shuts it down gracefully.
 func Serve(ctx context.Context, srv *http.Server, t config.TLSConfig, log *slog.Logger) error {
-	ln, err := net.Listen("tcp", srv.Addr)
+	ln, err := (&net.ListenConfig{}).Listen(ctx, "tcp", srv.Addr)
 	if err != nil {
 		return fmt.Errorf("listen %s: %w", srv.Addr, err)
 	}
