@@ -1,0 +1,70 @@
+# nex: `docker compose up -d` starts the server and a local agent.
+#
+# Optional profiles:
+#   --profile tls   Caddy in front of the server with automatic HTTPS (set NEX_DOMAIN)
+#
+# Settings come from nex.yaml defaults plus NEX_* environment variables; see
+# docs/config.md. Put overrides in a .env file next to this one.
+name: nex
+
+x-build: &build
+  context: .
+  dockerfile: deploy/docker/Dockerfile
+  args:
+    VERSION: ${NEX_VERSION:-dev}
+
+services:
+  nex-server:
+    image: ghcr.io/xyz0kratos/nex-server:${NEX_VERSION:-dev}
+    build:
+      <<: *build
+      target: server
+    restart: unless-stopped
+    ports:
+      # Dashboard, API and OTLP/HTTP.
+      - "${NEX_HTTP_BIND:-0.0.0.0}:${NEX_HTTP_PORT:-8080}:8080"
+      # OTLP/gRPC for agents on other hosts (enabled with ingestion in M3).
+      # - "${NEX_OTLP_GRPC_PORT:-4317}:4317"
+    environment:
+      NEX_LOG_LEVEL: ${NEX_LOG_LEVEL:-info}
+    volumes:
+      - nex-data:/var/lib/nex
+
+  nex-agent:
+    image: ghcr.io/xyz0kratos/nex-agent:${NEX_VERSION:-dev}
+    build:
+      <<: *build
+      target: agent
+    restart: unless-stopped
+    environment:
+      NEX_LOG_LEVEL: ${NEX_LOG_LEVEL:-info}
+      NEX_AGENT_SERVER_ENDPOINT: nex-server:4317
+      # Plaintext is acceptable here: traffic never leaves the compose network.
+      NEX_AGENT_SERVER_INSECURE: "true"
+      NEX_AGENT_SERVER_TOKEN: ${NEX_AGENT_TOKEN:-}
+    volumes:
+      - nex-agent-data:/var/lib/nex-agent
+    depends_on:
+      nex-server:
+        condition: service_healthy
+
+  caddy:
+    profiles: [tls]
+    image: caddy:2.10-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      # Public hostname; "localhost" falls back to Caddy's local CA (browser warning).
+      NEX_DOMAIN: ${NEX_DOMAIN:-localhost}
+    volumes:
+      - ./deploy/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+    depends_on:
+      - nex-server
+
+volumes:
+  nex-data:
+  nex-agent-data:
+  caddy-data:

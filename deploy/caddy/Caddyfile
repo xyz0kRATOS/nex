@@ -1,0 +1,6 @@
+# Used by `docker compose --profile tls up`. Caddy obtains and renews a
+# certificate for $NEX_DOMAIN automatically (ports 80 and 443 must be reachable).
+{$NEX_DOMAIN} {
+	encode zstd gzip
+	reverse_proxy nex-server:8080
+}
