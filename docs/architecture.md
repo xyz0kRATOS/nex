@@ -37,7 +37,8 @@ nex has two programs: **nex-agent**, which runs on every host, and
 | Wire protocol | OTLP everywhere, including agent → server | One protocol; apps can skip the agent and send straight to the server. |
 | Storage | Embedded SQLite (pure-Go `modernc.org/sqlite`), behind an interface | No extra container, fits 1 GB of RAM. A ClickHouse backend can be added later for larger installs. |
 | Partitioning | One SQLite file per signal per day (per month for 1m rollups) | Retention deletes whole files instead of running `DELETE` + `VACUUM`, which would stall ingest on one vCPU. |
-| Dashboard | React + Vite SPA embedded in the server binary (`go:embed`) | One container, no separate web server. 140 KB gzipped; strict CSP, no third-party requests. |
+| Dashboard | React + Vite SPA embedded in the server binary (`go:embed`) | One container, no separate web server. ~150 KB gzipped; strict CSP, no third-party requests. |
+| Service map | Own layered SVG layout (`web/src/lib/graphLayout.ts`) instead of Cytoscape.js | A left-to-right dependency graph of ≤ 50 services needs ~300 lines of layout; Cytoscape would roughly triple the bundle. |
 
 ## Repository layout
 
@@ -52,7 +53,7 @@ internal/
   otlpx/        OTLP protobuf helpers (attributes, metrics, OTLP/JSON)
   otlpgrpc/     zstd compressor, pass-through codec, otlptest sink
   otlprecv/     OTLP gRPC services + HTTP /v1/* handlers (agent receiver, server ingest)
-  analysis/     trace analysis: critical path, self time, error origins
+  analysis/     trace analysis (critical path, self time, error origins) and health scoring
   sketch/       mergeable latency quantile sketch (1% relative accuracy)
   fingerprint/  log message templates and signatures
   webui/        embeds and serves the built dashboard (SPA fallback, CSP, caching)

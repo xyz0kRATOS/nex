@@ -19,8 +19,9 @@ time-series chart to zoom** into that window.
 
 | Page | What it shows |
 |---|---|
-| **Services** | Every service with throughput, error rate and p50/p95/p99 latency over the range, sortable; totals; the dependency table (caller → callee with error rate and latency per edge). |
-| **Service detail** | Throughput, error rate and latency charts; deploy and container lifecycle events as dashed markers; container CPU and memory; **where its errors start** (see below); its dependencies and callers with per-edge error rate and p95/p99; top error signatures; recent warnings and errors. |
+| **Services** | Every service with its health score, throughput, error rate and p50/p95/p99 latency over the range, sortable; totals; the dependency table (caller → callee with error rate and latency per edge). |
+| **Service map** | The dependency graph, built from traces: callers on the left, nodes coloured by health with throughput, error rate and p95; edges sized by call rate, coloured by error rate and labelled with p95. Databases and external APIs appear dashed. Click a service for its health breakdown, an edge for its history; hover to highlight neighbours. |
+| **Service detail** | Throughput, error rate and latency charts; deploy and container lifecycle events as dashed markers; container CPU and memory; its **health breakdown**; **where its errors start** (see below); its dependencies and callers with per-edge error rate and p95/p99; top error signatures; recent warnings and errors. |
 | **Dependency** | One caller → callee edge: call rate, error rate and p50/p95/p99 latency over time, measured on the caller's side. Open it from the dependency tables. |
 | **Logs: search** | Full-text and field search (see below), newest first, with paging. Click a row for its attributes, host and container, trace link, "all logs of this trace" and "same error" (fingerprint) filters. |
 | **Logs: live tail** | Streams matching records as they arrive (Server-Sent Events). Pause, clear; if the browser falls behind, skipped lines are counted rather than slowing ingestion. |
@@ -28,6 +29,26 @@ time-series chart to zoom** into that window.
 | **Traces** | Trace search by service, root operation, minimum duration and errors, newest or **slowest** first. A trace opens as a waterfall (below). |
 | **Metrics** | Every metric nex has stored, with aggregation (avg/max/min/sum/last/rate) and grouping (by service, host, container or each series). The resolution (raw, 1-minute, 1-hour) is chosen from the range. |
 | **Infrastructure** | Host CPU and memory over time; per-host CPU, memory, total memory, fullest disk and uptime; per-container CPU (share of its limit), memory, share of its memory limit and restart count. |
+
+## Health scores
+
+Each service gets a score from 0 to 100 for the **last 15 minutes** ending at
+the selected time. It is a weighted average of up to four parts, and the
+breakdown shows each part's score, weight, input value and reason:
+
+| Part | Weight | 100 when | 0 when |
+|---|---|---|---|
+| Errors | 40% | ≤ 0.1% of requests fail | ≥ 10% fail (log scale between) |
+| Latency vs baseline | 30% | p95 ≤ 1.2× its own p95 over the previous 24 h | ≥ 4× (log scale) |
+| Saturation | 15% | container CPU and memory below 70% of their limits | at 98%; −15 per crash restart and −30 per OOM kill |
+| Dependencies | 15% | everything it calls is healthy | call-weighted health of what it calls |
+
+Parts without data are left out and the others reweighted: latency is not
+judged until a 24-hour baseline (50+ requests) exists, saturation needs
+container metrics, dependencies need outgoing calls. **Healthy** is 80 and
+above, **degraded** 50 to 79, **critical** below 50; **unknown** means no
+request, resource or dependency data. Hover a score in the services table for
+the reasons it is low.
 
 ## Trace waterfall
 

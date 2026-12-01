@@ -46,6 +46,7 @@ The default is the last hour.
 | `GET /services/{name}/red` | `from, to, step, operation` | Request rate, errors and latency percentiles over time. |
 | `GET /edges` | `from, to` | Service-to-service calls with error rate and p50/p95/p99. Callees that aren't instrumented (databases, external APIs) appear by name, e.g. `postgresql:payments`. |
 | `GET /edges/red` | `parent, child, from, to, step` | One edge's call rate, errors and latency percentiles over time. |
+| `GET /health` | `to` | Every service's health over the 15 minutes ending at `to`: `score` (0-100), `status` (healthy, degraded, critical, unknown), `components` (name, score, weight, value, detail) and `reasons` (the parts pulling it down, worst first). |
 | `GET /services/{name}/error-origins` | `from, to, traces (≤500, default 100)` | Where the service's recent failures started: the deepest failing span of each sampled failing trace, grouped, with `downstream: true` when it is another service. |
 | `GET /events` | `from, to, service, limit` | Container lifecycle events (start, die, oom, restart, health) and deploy markers. |
 | `POST /events` | `{"kind":"deploy","service","title","time"?,"attributes"?}` | Record a deploy (or any) event. |
