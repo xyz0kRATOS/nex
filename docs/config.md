@@ -36,6 +36,11 @@ by underscores. Precedence: defaults < file < environment.
 | `agent.server.token` | `NEX_AGENT_SERVER_TOKEN` |
 | `agent.pipeline.spool_max_bytes` | `NEX_AGENT_PIPELINE_SPOOL_MAX_BYTES` |
 
+Two extra variables are not config fields:
+
+- `NEX_CONFIG`: path of the config file (see above).
+- `NEX_HOSTNAME`: overrides the host name the agent reports.
+
 Lists of strings are comma-separated. Lists of objects (`agent.collectors.files`)
 and maps (`agent.resource`) can only be set in the file.
 

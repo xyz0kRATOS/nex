@@ -14,9 +14,10 @@ and an explained guess at the root-cause service.
 - **Self-contained:** one `docker compose up`, embedded storage, no cloud
   account, no telemetry sent anywhere.
 
-> **Status: early development (milestone M1 of 7).** Right now the server and
-> agent start, load configuration and report health. Ingestion and storage
-> arrive in M2–M3. See the [roadmap](#roadmap).
+> **Status: early development (milestone M2 of 7).** The agent collects host
+> metrics, Docker container metrics, logs and events, log files and OTLP from
+> local apps, and buffers to disk. The server's ingestion and storage arrive in
+> M3; until then the agent spools what it collects. See the [roadmap](#roadmap).
 
 ## Quickstart
 
@@ -53,7 +54,7 @@ nex-server config validate
 |---|---|---|
 | 8080 | nex-server | Dashboard, REST API, OTLP/HTTP |
 | 4317 | nex-server | OTLP/gRPC from agents (published from M3) |
-| 127.0.0.1:4317/4318 | nex-agent | OTLP from local apps (M2) |
+| 127.0.0.1:4317/4318 | nex-agent | OTLP from local apps |
 | 127.0.0.1:13133 | nex-agent | Health endpoint |
 
 ## Roadmap
@@ -61,8 +62,8 @@ nex-server config validate
 | Milestone | Scope | Status |
 |---|---|---|
 | M1 | Repo scaffold, CI, compose, config, health endpoints | done |
-| M2 | Agent: host + Docker metrics and logs, file tailing, OTLP receiver, disk spool | next |
-| M3 | Server: OTLP ingest, SQLite storage, retention, query API, minimal demo app | planned |
+| M2 | Agent: host + Docker metrics and logs, file tailing, OTLP receiver, disk spool | done |
+| M3 | Server: OTLP ingest, SQLite storage, retention, query API, minimal demo app | next |
 | M4 | Dashboard: services, logs, metrics, live tail, login | planned |
 | M5 | Traces: waterfall, log–trace linking, per-edge latency | planned |
 | M6 | Service dependency graph and health scores | planned |
@@ -71,7 +72,10 @@ nex-server config validate
 ## Documentation
 
 - [Architecture](docs/architecture.md)
+- [Agent: what it collects, delivery guarantees, running it](docs/agent.md)
 - [Configuration reference](docs/config.md)
+- [Security notes](docs/security.md)
+- [Benchmarks](docs/benchmarks/agent.md)
 - [Development](docs/development.md)
 
 ## License

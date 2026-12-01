@@ -47,10 +47,21 @@ internal/
   config/       nex.yaml schema, defaults, env overrides, validation
   cli/          shared command skeleton (run, version, config, healthcheck)
   health/       /healthz, /readyz, /version
-  logging/      slog setup
+  logging/      slog setup, rotating log file (Windows service)
   version/      build metadata (set with -ldflags)
+  otlpx/        OTLP protobuf helpers (attributes, metrics, OTLP/JSON)
+  otlpgrpc/     zstd compressor, pass-through codec, otlptest sink
+  otlprecv/     OTLP gRPC services + HTTP /v1/* handlers (agent receiver, server ingest)
   server/       server wiring (ingest, storage, query, API from M3)
-  agent/        agent wiring (collectors, pipeline, exporter from M2)
+  agent/        agent wiring, self metrics, /stats
+    collector/  host, docker, filetail
+    hostinfo/   host identity (also from a container via /hostfs)
+    logparse/   severity, JSON, trace IDs, multi-line joining
+    pipeline/   batching, backoff, spill to spool
+    spool/      on-disk buffer
+    exporter/   OTLP/gRPC client
+    receiver/   local OTLP endpoint
+test/bench/     agentbench (resource benchmark), otlpsink
 deploy/         Dockerfile, Caddyfile
 configs/        nex.example.yaml (kept in sync with defaults by a test)
 docs/           this documentation
