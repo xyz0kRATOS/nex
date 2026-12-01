@@ -2,6 +2,8 @@
 #
 # Optional profiles:
 #   --profile tls   Caddy in front of the server with automatic HTTPS (set NEX_DOMAIN)
+#   --profile demo  a small instrumented shop (gateway -> checkout -> payments)
+#                   with a load generator; inject faults via localhost:8082/fault
 #
 # Settings come from nex.yaml defaults plus NEX_* environment variables; see
 # docs/config.md. Put overrides in a .env file next to this one.
@@ -67,6 +69,43 @@ services:
     depends_on:
       nex-server:
         condition: service_healthy
+
+  # ---- demo profile: services named as they appear in nex -----------------
+  gateway: &demo
+    profiles: [demo]
+    image: nex-demo:dev
+    build: ./demo
+    restart: unless-stopped
+    command: ["-role", "gateway"]
+    environment: &demo-env
+      OTEL_SERVICE_NAME: gateway
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://nex-agent:4317
+      OTEL_EXPORTER_OTLP_INSECURE: "true"
+    depends_on: [nex-agent]
+
+  checkout:
+    <<: *demo
+    command: ["-role", "checkout"]
+    environment:
+      <<: *demo-env
+      OTEL_SERVICE_NAME: checkout
+
+  payments:
+    <<: *demo
+    command: ["-role", "payments"]
+    environment:
+      <<: *demo-env
+      OTEL_SERVICE_NAME: payments
+    ports:
+      # Fault injection: curl -X POST localhost:8082/fault -d '{"mode":"error","error_rate":0.5}'
+      - "127.0.0.1:8082:8080"
+
+  loadgen:
+    <<: *demo
+    command: ["-role", "loadgen"]
+    environment:
+      DEMO_RPS: ${DEMO_RPS:-5}
+    depends_on: [gateway]
 
   caddy:
     profiles: [tls]
