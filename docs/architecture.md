@@ -37,7 +37,7 @@ nex has two programs: **nex-agent**, which runs on every host, and
 | Wire protocol | OTLP everywhere, including agent → server | One protocol; apps can skip the agent and send straight to the server. |
 | Storage | Embedded SQLite (pure-Go `modernc.org/sqlite`), behind an interface | No extra container, fits 1 GB of RAM. A ClickHouse backend can be added later for larger installs. |
 | Partitioning | One SQLite file per signal per day (per month for 1m rollups) | Retention deletes whole files instead of running `DELETE` + `VACUUM`, which would stall ingest on one vCPU. |
-| Dashboard | React + Vite SPA embedded in the server binary | One container, no separate web server. |
+| Dashboard | React + Vite SPA embedded in the server binary (`go:embed`) | One container, no separate web server. 140 KB gzipped; strict CSP, no third-party requests. |
 
 ## Repository layout
 
@@ -54,6 +54,7 @@ internal/
   otlprecv/     OTLP gRPC services + HTTP /v1/* handlers (agent receiver, server ingest)
   sketch/       mergeable latency quantile sketch (1% relative accuracy)
   fingerprint/  log message templates and signatures
+  webui/        embeds and serves the built dashboard (SPA fallback, CSP, caching)
   server/       server wiring, background jobs
     store/      partitioned SQLite storage, batched writer
     ingest/     OTLP -> rows, per-minute RED / edge / metric aggregation
@@ -70,6 +71,7 @@ internal/
     receiver/   local OTLP endpoint
 test/bench/     agentbench, serverbench (resource benchmarks), otlpsink
 demo/           instrumented demo shop (separate Go module)
+web/            dashboard source (React, TypeScript, Vite)
 deploy/         Dockerfile, Caddyfile
 configs/        nex.example.yaml (kept in sync with defaults by a test)
 docs/           this documentation

@@ -8,6 +8,7 @@
 | Docker + Compose v2 | recent | Docker Desktop or Docker Engine |
 | Task | v3.54.0 | `go install github.com/go-task/task/v3/cmd/task@v3.54.0` |
 | golangci-lint | v2.15.0 | `go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0` |
+| Node.js | 22.13+ | for the dashboard (`web/`) |
 
 ## Common tasks
 
@@ -30,6 +31,22 @@ NEX_SERVER_DATA_DIR=./data/server go run ./cmd/nex-server
 NEX_AGENT_DATA_DIR=./data/agent   go run ./cmd/nex-agent
 ```
 
+## Dashboard (web/)
+
+React 19 + TypeScript + Vite. Dependencies are deliberately few: TanStack
+Query (data fetching, caching, refresh), TanStack Router (URL state),
+uPlot (fast, small charts). Styling is plain CSS with theme variables.
+
+```sh
+task web          # npm ci && npm run build -> internal/webui/dist (embedded by go build)
+task web:dev      # Vite dev server on :5173 with hot reload, API proxied to localhost:8080
+task web:check    # typecheck, ESLint + Prettier, Vitest
+```
+
+`go build` works without Node: the binary then serves a "dashboard not built"
+page. `task build` and the Docker image build the dashboard first. `web/go.mod`
+only exists to keep Go tooling out of `web/node_modules`.
+
 ## Conventions
 
 - **Commits:** [Conventional Commits](https://www.conventionalcommits.org/)
@@ -47,6 +64,7 @@ NEX_AGENT_DATA_DIR=./data/agent   go run ./cmd/nex-agent
 `.github/workflows/ci.yml` runs on pushes to `main` and on pull requests:
 
 - golangci-lint
+- the dashboard: typecheck, ESLint, Prettier, Vitest, production build
 - tests on Linux (with the race detector) and Windows
 - cross-compiling for linux/amd64, linux/arm64 and windows/amd64
 - multi-arch image builds
