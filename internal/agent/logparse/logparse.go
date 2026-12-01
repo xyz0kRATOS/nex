@@ -234,8 +234,8 @@ func (r Record) ToOTLP(ts, observed time.Time, extra ...*commonpb.KeyValue) *log
 		attrs = append(append([]*commonpb.KeyValue{}, extra...), r.Attrs...)
 	}
 	return &logspb.LogRecord{
-		TimeUnixNano:         uint64(ts.UnixNano()),       //nolint:gosec // timestamps are after 1970
-		ObservedTimeUnixNano: uint64(observed.UnixNano()), //nolint:gosec // timestamps are after 1970
+		TimeUnixNano:         uint64(ts.UnixNano()),
+		ObservedTimeUnixNano: uint64(observed.UnixNano()),
 		SeverityNumber:       r.Severity,
 		SeverityText:         r.SeverityText,
 		Body:                 otlpx.StrValue(r.Body),
