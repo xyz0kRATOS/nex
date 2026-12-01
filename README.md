@@ -14,12 +14,13 @@ and an explained guess at the root-cause service.
 - **Self-contained:** one `docker compose up`, embedded storage, no cloud
   account, no telemetry sent anywhere.
 
-> **Status: early development (milestone M4 of 7).** The agent collects host,
+> **Status: early development (milestone M5 of 7).** The agent collects host,
 > container and application telemetry; the server stores it, links logs to
-> traces, computes per-service request/error/latency stats and dependencies,
-> and serves a dashboard (services, logs with live tail, errors, traces,
-> metrics, infrastructure). Service graph and health scores come in M6,
-> incident detection in M7. See the [roadmap](#roadmap).
+> traces, computes per-service and per-dependency request/error/latency stats,
+> and serves a dashboard: services, logs with live tail, errors, trace
+> waterfalls with critical path and error origins, metrics and
+> infrastructure. Service graph and health scores come in M6, incident
+> detection in M7. See the [roadmap](#roadmap).
 
 ## Quickstart
 
@@ -101,8 +102,8 @@ nex-server config validate
 | M2 | Agent: host + Docker metrics and logs, file tailing, OTLP receiver, disk spool | done |
 | M3 | Server: OTLP ingest, SQLite storage, retention, query API, minimal demo app | done |
 | M4 | Dashboard: services, logs, metrics, live tail, login | done |
-| M5 | Traces: waterfall, log–trace linking, per-edge latency | next |
-| M6 | Service dependency graph and health scores | planned |
+| M5 | Traces: waterfall, log–trace linking, per-edge latency | done |
+| M6 | Service dependency graph and health scores | next |
 | M7 | Incident detection, evidence timeline, root-cause hints | planned |
 
 ## Documentation

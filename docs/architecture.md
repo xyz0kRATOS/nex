@@ -52,6 +52,7 @@ internal/
   otlpx/        OTLP protobuf helpers (attributes, metrics, OTLP/JSON)
   otlpgrpc/     zstd compressor, pass-through codec, otlptest sink
   otlprecv/     OTLP gRPC services + HTTP /v1/* handlers (agent receiver, server ingest)
+  analysis/     trace analysis: critical path, self time, error origins
   sketch/       mergeable latency quantile sketch (1% relative accuracy)
   fingerprint/  log message templates and signatures
   webui/        embeds and serves the built dashboard (SPA fallback, CSP, caching)

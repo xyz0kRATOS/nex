@@ -45,6 +45,8 @@ The default is the last hour.
 | `GET /services` | `from, to` | Every service with calls, errors, rate, error rate, p50/p95/p99 and operations. |
 | `GET /services/{name}/red` | `from, to, step, operation` | Request rate, errors and latency percentiles over time. |
 | `GET /edges` | `from, to` | Service-to-service calls with error rate and p50/p95/p99. Callees that aren't instrumented (databases, external APIs) appear by name, e.g. `postgresql:payments`. |
+| `GET /edges/red` | `parent, child, from, to, step` | One edge's call rate, errors and latency percentiles over time. |
+| `GET /services/{name}/error-origins` | `from, to, traces (≤500, default 100)` | Where the service's recent failures started: the deepest failing span of each sampled failing trace, grouped, with `downstream: true` when it is another service. |
 | `GET /events` | `from, to, service, limit` | Container lifecycle events (start, die, oom, restart, health) and deploy markers. |
 | `POST /events` | `{"kind":"deploy","service","title","time"?,"attributes"?}` | Record a deploy (or any) event. |
 
@@ -77,8 +79,8 @@ service:checkout level:>=warn "payment declined" -timeout trace_id:4bf92f3577b34
 
 | Method and path | Params | Returns |
 |---|---|---|
-| `GET /traces` | `from, to, service, root_service, name (glob), min_duration (e.g. 500ms), errors=true, limit` | Trace summaries, newest first. `service` matches traces that touch it anywhere. |
-| `GET /traces/{trace_id}` | | All spans (ordered by start) and every log carrying the trace id. |
+| `GET /traces` | `from, to, service, root_service, name (glob), min_duration (e.g. 500ms), errors=true, sort=duration, limit` | Trace summaries, newest first (or slowest first with `sort=duration`). `service` matches traces that touch it anywhere. |
+| `GET /traces/{trace_id}` | | All spans (ordered by start), every log carrying the trace id, and `analysis`: `critical_path` segments, per-span `critical_ms` and `self_ms`, `error_origins`, `roots` and the `slowest` (most self time) span. |
 
 ### Metrics
 

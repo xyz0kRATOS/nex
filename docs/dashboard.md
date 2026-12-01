@@ -20,13 +20,47 @@ time-series chart to zoom** into that window.
 | Page | What it shows |
 |---|---|
 | **Services** | Every service with throughput, error rate and p50/p95/p99 latency over the range, sortable; totals; the dependency table (caller → callee with error rate and latency per edge). |
-| **Service detail** | Throughput, error rate and latency charts; deploy and container lifecycle events as dashed markers; container CPU and memory; the service's top error signatures; recent warnings and errors. |
+| **Service detail** | Throughput, error rate and latency charts; deploy and container lifecycle events as dashed markers; container CPU and memory; **where its errors start** (see below); its dependencies and callers with per-edge error rate and p95/p99; top error signatures; recent warnings and errors. |
+| **Dependency** | One caller → callee edge: call rate, error rate and p50/p95/p99 latency over time, measured on the caller's side. Open it from the dependency tables. |
 | **Logs: search** | Full-text and field search (see below), newest first, with paging. Click a row for its attributes, host and container, trace link, "all logs of this trace" and "same error" (fingerprint) filters. |
 | **Logs: live tail** | Streams matching records as they arrive (Server-Sent Events). Pause, clear; if the browser falls behind, skipped lines are counted rather than slowing ingestion. |
 | **Errors** | Warning-and-above messages grouped by signature (ids, numbers, IPs and quoted values ignored), with counts and first/last seen; click a pattern to see its log lines. |
-| **Traces** | Trace search by service, minimum duration and errors. A trace shows its spans as a tree with timing bars, span attributes, and every log carrying the trace id. (The full waterfall with critical path arrives in M5.) |
+| **Traces** | Trace search by service, root operation, minimum duration and errors, newest or **slowest** first. A trace opens as a waterfall (below). |
 | **Metrics** | Every metric nex has stored, with aggregation (avg/max/min/sum/last/rate) and grouping (by service, host, container or each series). The resolution (raw, 1-minute, 1-hour) is chosen from the range. |
 | **Infrastructure** | Host CPU and memory over time; per-host CPU, memory, total memory, fullest disk and uptime; per-container CPU (share of its limit), memory, share of its memory limit and restart count. |
+
+## Trace waterfall
+
+Each span is a bar on a shared time ruler, nested under its parent; collapse
+subtrees with the arrows. Colours identify services; failing spans are red.
+
+- **Critical path** (dark band): the chain of work that determined how long
+  the request took. Work off this path ran in parallel and did not delay the
+  response. "Critical path only" hides everything else.
+- **origin**: a failing span none of whose children failed. That is where the
+  error started; failing spans above it only passed it on.
+- **hot**: the span with the most self time (its duration minus time spent
+  waiting on children), usually the first thing to optimise.
+
+The span panel shows status, self time and time on the critical path,
+attributes, recorded exceptions with stack traces, span events, and the logs
+written while the span was active. When a trace's parent spans were not
+received (sampling, an uninstrumented hop), it says so and shows the
+fragments as separate roots.
+
+## Where errors start
+
+For a service, nex samples its 100 most recent failing traces, finds the
+error origin in each, and groups them. When most failures start in a
+dependency, the page says so ("80% of these failures started in a dependency,
+not in checkout itself"), with the dependency's operation, error message and
+an example trace. This is how nex separates "checkout is broken" from
+"checkout is failing because payments is".
+
+Calls to things that are not instrumented (databases, external APIs) appear
+by peer name, e.g. `payments → postgresql:payments`. They are attributed
+about 30 seconds after the call, once nex has waited for a matching server
+span, so the newest half-minute of their call-rate charts under-counts.
 
 ## Log search syntax
 
