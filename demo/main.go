@@ -42,7 +42,9 @@ import (
 	"go.opentelemetry.io/otel/trace"
 )
 
-func main() {
+func main() { os.Exit(run()) }
+
+func run() int {
 	role := flag.String("role", env("DEMO_ROLE", ""), "gateway | checkout | payments | loadgen")
 	flag.Parse()
 
@@ -52,12 +54,12 @@ func main() {
 
 	if *role == "loadgen" {
 		loadgen(ctx, log)
-		return
+		return 0
 	}
 	shutdown, err := initTracing(ctx, *role)
 	if err != nil {
 		log.Error("tracing setup failed", "err", err)
-		os.Exit(1)
+		return 1
 	}
 	defer func() { _ = shutdown(context.Background()) }()
 
@@ -75,7 +77,7 @@ func main() {
 		mux.HandleFunc("GET /fault", p.getFault)
 	default:
 		log.Error("unknown role", "role", *role)
-		os.Exit(2)
+		return 2
 	}
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "ok") })
 
@@ -89,8 +91,9 @@ func main() {
 	log.Info("service started", "role", *role, "addr", srv.Addr)
 	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		log.Error("server failed", "err", err)
-		os.Exit(1)
+		return 1
 	}
+	return 0
 }
 
 func env(k, def string) string {
@@ -128,8 +131,11 @@ func (h *traceHandler) Handle(ctx context.Context, r slog.Record) error {
 	return h.Handler.Handle(ctx, r)
 }
 
-func (h *traceHandler) WithAttrs(a []slog.Attr) slog.Handler { return &traceHandler{h.Handler.WithAttrs(a)} }
-func (h *traceHandler) WithGroup(n string) slog.Handler      { return &traceHandler{h.Handler.WithGroup(n)} }
+func (h *traceHandler) WithAttrs(a []slog.Attr) slog.Handler {
+	return &traceHandler{h.Handler.WithAttrs(a)}
+}
+
+func (h *traceHandler) WithGroup(n string) slog.Handler { return &traceHandler{h.Handler.WithGroup(n)} }
 
 // ---------------------------------------------------------------- gateway ---
 

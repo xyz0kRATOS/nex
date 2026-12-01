@@ -42,6 +42,9 @@ linters:
     rules:
       - path: _test\.go
         linters: [gosec, noctx, bodyclose, errcheck]
+      # The demo shop uses math/rand for simulated latency and faults.
+      - path: demo/
+        linters: [gosec]
 
 formatters:
   enable:
