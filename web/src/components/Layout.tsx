@@ -8,6 +8,7 @@ import { TimeRangePicker } from "./TimeRangePicker";
 
 const NAV = [
   { to: "/services", label: "Services", icon: "◉" },
+  { to: "/map", label: "Service map", icon: "⌘" },
   { to: "/logs", label: "Logs", icon: "≡" },
   { to: "/errors", label: "Errors", icon: "⚠" },
   { to: "/traces", label: "Traces", icon: "⇶" },

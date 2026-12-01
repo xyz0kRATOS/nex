@@ -197,3 +197,25 @@ export interface Status {
   storage_bytes: Record<string, number>;
   ingested: { logs: number; spans: number; points: number };
 }
+
+export interface HealthComponent {
+  name: "errors" | "latency" | "saturation" | "dependencies";
+  score: number;
+  weight: number;
+  value: string;
+  detail: string;
+}
+
+export interface Health {
+  service: string;
+  score: number;
+  status: "healthy" | "degraded" | "critical" | "unknown";
+  components: HealthComponent[];
+  reasons: string[];
+}
+
+export interface HealthResult {
+  from: string;
+  to: string;
+  services: Health[];
+}

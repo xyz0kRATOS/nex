@@ -36,3 +36,4 @@ Thumbs.db
 
 # local Claude Code launch configs
 /.claude/
+/web/*.tsbuildinfo

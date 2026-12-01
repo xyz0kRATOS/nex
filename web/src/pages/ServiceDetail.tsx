@@ -5,6 +5,7 @@ import { api } from "../api/client";
 import type { ErrorGroup, LogResult, MetricResult, NexEvent, REDPoint, ServiceSummary } from "../api/types";
 import { Page } from "../components/Layout";
 import { ErrorOrigins, ServiceDeps } from "../components/ServiceDeps";
+import { HealthBreakdown, useHealth } from "../components/Health";
 import { alignSeries, Chart } from "../components/Chart";
 import { Empty, ErrorBox, Loading, Panel, Severity, Stat } from "../components/common";
 import { apiRange, resolveRange, stepFor } from "../lib/time";
@@ -82,6 +83,8 @@ export function ServiceDetailPage() {
   });
 
   const s = summary.data?.services.find((x) => x.name === name);
+  const healthQ = useHealth(range, refetchInterval);
+  const health = healthQ.data?.services.find((x) => x.service === name);
   const pts = useMemo(() => red.data?.points ?? [], [red.data]);
   const markers = useMemo(
     () =>
@@ -237,8 +240,14 @@ export function ServiceDetailPage() {
         </Panel>
       </div>
 
-      <div style={{ marginBottom: 12 }}>
+      <div
+        className="grid"
+        style={{ gridTemplateColumns: "minmax(0, 2fr) minmax(280px, 1fr)", marginBottom: 12 }}
+      >
         <ErrorOrigins name={name} r={r} refetchInterval={refetchInterval} />
+        <Panel title="Health" sub="how the score is computed">
+          {health ? <HealthBreakdown h={health} /> : <Loading />}
+        </Panel>
       </div>
       <div style={{ marginBottom: 12 }}>
         <ServiceDeps name={name} r={r} refetchInterval={refetchInterval} />

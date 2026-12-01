@@ -706,3 +706,128 @@ pre.stack {
   margin: 6px 0 0;
   white-space: pre;
 }
+
+/* ---------- health ---------- */
+.health-badge {
+  display: inline-block;
+  min-width: 30px;
+  text-align: center;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  border: 1.5px solid;
+  border-radius: 10px;
+  padding: 0 6px;
+  font-size: 12px;
+}
+.health-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+.health-score {
+  font-size: 34px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+.health-row {
+  padding: 8px 0;
+  border-top: 1px solid var(--border);
+}
+.health-row-head {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+}
+.health-cscore {
+  width: 30px;
+  text-align: right;
+  font-weight: 600;
+}
+.health-bar {
+  height: 5px;
+  background: var(--bg-hover);
+  border-radius: 3px;
+  margin: 5px 0 4px;
+  overflow: hidden;
+}
+.health-bar span {
+  display: block;
+  height: 100%;
+}
+
+/* ---------- service map ---------- */
+.map-wrap {
+  display: grid;
+  grid-template-columns: 1fr 340px;
+  gap: 12px;
+  align-items: start;
+}
+@media (max-width: 1100px) {
+  .map-wrap {
+    grid-template-columns: 1fr;
+  }
+}
+.map-canvas {
+  overflow: auto;
+  max-height: calc(100vh - 140px);
+}
+.map-node {
+  cursor: pointer;
+}
+.map-node rect.box {
+  fill: var(--bg-raised);
+  stroke: var(--border-strong);
+  stroke-width: 1;
+}
+.map-node.external rect.box {
+  stroke-dasharray: 4 3;
+  fill: var(--bg);
+}
+.map-node.selected rect.box {
+  stroke: var(--accent);
+  stroke-width: 2;
+}
+.map-node text {
+  fill: var(--text);
+  font-family: var(--sans);
+  font-size: 12px;
+}
+.map-node text.name {
+  font-family: var(--mono);
+  font-weight: 600;
+}
+.map-node text.sub {
+  fill: var(--text-muted);
+  font-size: 11px;
+}
+.map-edge {
+  fill: none;
+  cursor: pointer;
+}
+.map-edge-hit {
+  fill: none;
+  stroke: transparent;
+  stroke-width: 12;
+  cursor: pointer;
+}
+.map-edge-label {
+  font-size: 10px;
+  fill: var(--text-muted);
+  font-family: var(--mono);
+  paint-order: stroke;
+  stroke: var(--bg);
+  stroke-width: 3px;
+}
+.dim {
+  opacity: 0.15;
+}
+.map-legend {
+  display: flex;
+  gap: 14px;
+  flex-wrap: wrap;
+  align-items: center;
+  font-size: 12px;
+  color: var(--text-muted);
+}

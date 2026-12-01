@@ -22,6 +22,7 @@ import { TracePage, TracesPage } from "./pages/Traces";
 import { MetricsPage } from "./pages/Metrics";
 import { InfraPage } from "./pages/Infra";
 import { EdgePage } from "./pages/Edge";
+import { ServiceMapPage } from "./pages/ServiceMap";
 
 // Search params are kept loose (Record<string, unknown>); pages parse what they use.
 const looseSearch = (s: Record<string, unknown>) => s;
@@ -69,6 +70,7 @@ const routeTree = rootRoute.addChildren([
     page("/metrics", MetricsPage),
     page("/infra", InfraPage),
     page("/dependencies", EdgePage),
+    page("/map", ServiceMapPage),
   ]),
 ]);
 

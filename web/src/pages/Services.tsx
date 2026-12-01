@@ -8,6 +8,7 @@ import { Empty, ErrorBox, Loading, Panel, Stat } from "../components/common";
 import { apiRange } from "../lib/time";
 import { errClass, fmtAgo, fmtMs, fmtNum, fmtPct, fmtRate } from "../lib/format";
 import { useRange } from "../lib/hooks";
+import { HealthBadge, useHealth } from "../components/Health";
 
 type SortKey = "name" | "rate_per_sec" | "error_rate" | "p95_ms" | "last_seen";
 
@@ -21,6 +22,11 @@ export function ServicesPage() {
     queryFn: () => api.get<{ services: ServiceSummary[] }>("/services", r),
     refetchInterval,
   });
+  const healthQ = useHealth(range, refetchInterval);
+  const health = useMemo(
+    () => new Map((healthQ.data?.services ?? []).map((h) => [h.service, h])),
+    [healthQ.data],
+  );
   const edges = useQuery({
     queryKey: ["edges", r],
     queryFn: () => api.get<{ edges: Edge[] }>("/edges", r),
@@ -92,6 +98,7 @@ export function ServicesPage() {
             <thead>
               <tr>
                 {th("name", "Service", false)}
+                <th title="Current health (last 15 minutes); hover a score for the reasons">Health</th>
                 {th("rate_per_sec", "Throughput")}
                 {th("error_rate", "Error rate")}
                 <th className="num">p50</th>
@@ -117,6 +124,9 @@ export function ServicesPage() {
                     <span className="mono">{s.name}</span>
                     {s.namespace && <span className="faint"> · {s.namespace}</span>}
                   </td>
+                  <td>
+                    <HealthBadge h={health.get(s.name)} />
+                  </td>
                   <td className="num">
                     {s.calls ? fmtRate(s.rate_per_sec) : <span className="faint">–</span>}
                   </td>
@@ -136,7 +146,7 @@ export function ServicesPage() {
         <div style={{ marginTop: 12 }}>
           <Panel
             title="Dependencies"
-            sub="calls between services, measured by the caller; click one for its history (graph view in M6)"
+            sub="calls between services, measured by the caller; click one for its history (or see the service map)"
             bodyClass=""
           >
             <table className="data">
