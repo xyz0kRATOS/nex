@@ -25,6 +25,7 @@ func TestAttachGroupsConnectedServices(t *testing.T) {
 	now := time.Unix(m0+200, 0)
 	var open []*Incident
 	touched := attach(&open, []detect.Anomaly{
+		{Service: "payments", Kind: detect.NewError, Start: m0, Value: 9, Fingerprint: 4},
 		{Service: "checkout", Kind: detect.ErrorRate, Start: m0 + 60, Value: 0.2, Detail: "error rate 20%"},
 		{Service: "payments", Kind: detect.ErrorRate, Start: m0, Value: 0.3},
 		{Service: "search", Kind: detect.Latency, Start: m0 + 60, Value: 900},
@@ -43,8 +44,14 @@ func TestAttachGroupsConnectedServices(t *testing.T) {
 
 	// The next minute: the same signal again updates it instead of duplicating.
 	attach(&open, []detect.Anomaly{{Service: "payments", Kind: detect.ErrorRate, Start: m0, Value: 0.5}}, adj, m0+180, now)
-	if len(pay.Signals) != 2 || pay.Signals[0].Peak != 0.5 || pay.Signals[0].LastSeen != m0+180 || pay.Signals[0].Service != "payments" {
+	if len(pay.Signals) != 3 || pay.Signals[0].Kind != "new_error" || pay.Signals[1].Peak != 0.5 || pay.Signals[1].LastSeen != m0+180 || pay.Signals[1].Service != "payments" {
 		t.Fatalf("signals = %+v", pay.Signals)
+	}
+
+	// A crash still being reported does not count as new activity.
+	attach(&open, []detect.Anomaly{{Service: "payments", Kind: detect.OOM, Start: m0 + 60, Last: m0 + 60, Value: 1}}, adj, m0+240, now)
+	if pay.LastActivity.Unix() != m0+180 {
+		t.Fatalf("activity moved to %d", pay.LastActivity.Unix())
 	}
 
 	// Five quiet minutes resolve search but not payments.

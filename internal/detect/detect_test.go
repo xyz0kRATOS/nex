@@ -125,7 +125,10 @@ func TestSaturationRestartOOM(t *testing.T) {
 	if find(as, Memory) != nil {
 		t.Fatal("unknown memory must not fire")
 	}
-	if o := find(as, OOM); o == nil || o.Start != m[77].TS {
+	if c := find(as, CPU); c.Last != m[79].TS {
+		t.Fatalf("sustained conditions are ongoing: %+v", c)
+	}
+	if o := find(as, OOM); o == nil || o.Start != m[77].TS || o.Last != m[77].TS {
 		t.Fatalf("oom %+v", o)
 	}
 	m[70].Restarts = 1 // older than five minutes: no longer active
@@ -143,7 +146,7 @@ func TestNewErrorSignature(t *testing.T) {
 	m[78].Fingerprints = map[int64]float64{42: 4}
 	as := Detect([]Series{{Service: "pay", Minutes: m}})
 	a := find(as, NewError)
-	if a == nil || a.Fingerprint != 42 || a.Start != m[77].TS || a.Value != 7 {
+	if a == nil || a.Fingerprint != 42 || a.Start != m[77].TS || a.Value != 7 || a.Last != m[78].TS {
 		t.Fatalf("got %+v", as)
 	}
 	for _, x := range as {

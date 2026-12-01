@@ -183,11 +183,19 @@ func attach(open *[]*Incident, anomalies []detect.Anomaly, adj map[string]map[st
 }
 
 func upsertSignal(inc *Incident, a detect.Anomaly, end int64) {
+	// Activity is when the condition last occurred, not when it was last
+	// reported: a crash or new error stays reported for minutes after.
+	last := a.Last
+	if last == 0 {
+		last = end
+	}
+	if t := unix(last); t.After(inc.LastActivity) {
+		inc.LastActivity = t
+	}
 	sig := Signal{Signal: analysis.Signal{
 		Service: a.Service, Kind: string(a.Kind), Start: a.Start, Value: a.Value,
 		Baseline: a.Baseline, Detail: a.Detail, Fingerprint: a.Fingerprint,
-	}, LastSeen: end, Peak: a.Value}
-	inc.LastActivity = unix(end)
+	}, LastSeen: last, Peak: a.Value}
 	if !slices.Contains(inc.Services, a.Service) {
 		inc.Services = append(inc.Services, a.Service)
 	}
@@ -197,7 +205,7 @@ func upsertSignal(inc *Incident, a detect.Anomaly, end int64) {
 			continue
 		}
 		s.Start = min(s.Start, sig.Start)
-		s.Value, s.Detail, s.LastSeen = sig.Value, sig.Detail, end
+		s.Value, s.Detail, s.LastSeen = sig.Value, sig.Detail, max(s.LastSeen, last)
 		if a.Kind == detect.Throughput {
 			s.Peak = math.Min(s.Peak, a.Value)
 		} else {
@@ -219,7 +227,7 @@ func refresh(inc *Incident) {
 			seen[s.Service] = true
 			inc.Services = append(inc.Services, s.Service)
 		}
-		if first == nil || s.Start < first.Start {
+		if first == nil || s.Start < first.Start || (s.Start == first.Start && kindRank[s.Kind] < kindRank[first.Kind]) {
 			first = s
 		}
 		if (s.Kind == string(detect.ErrorRate) && s.Peak >= 0.10) || s.Kind == string(detect.OOM) {
@@ -239,6 +247,14 @@ func refresh(inc *Incident) {
 	} else if n > 1 {
 		inc.Title += fmt.Sprintf(" and %d more services", n)
 	}
+}
+
+// kindRank picks the title among signals starting in the same minute: the
+// user-visible symptom first.
+var kindRank = map[string]int{
+	string(detect.ErrorRate): 0, string(detect.Latency): 1, string(detect.Throughput): 2, string(detect.OOM): 3,
+	string(detect.Restart): 4, string(detect.CPU): 5, string(detect.Memory): 6, string(detect.LogErrors): 7,
+	string(detect.NewError): 8,
 }
 
 // resolve closes incidents quiet for QuietPeriod.

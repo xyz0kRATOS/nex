@@ -109,9 +109,13 @@ type Series struct {
 
 // Anomaly is a signal that is currently unusual.
 type Anomaly struct {
-	Service  string  `json:"service"`
-	Kind     Kind    `json:"kind"`
-	Start    int64   `json:"start"` // first minute of the current anomalous run (unix seconds)
+	Service string `json:"service"`
+	Kind    Kind   `json:"kind"`
+	Start   int64  `json:"start"` // first minute of the current anomalous run (unix seconds)
+	// Last is the last minute the condition actually occurred. It is the
+	// evaluated minute for sustained conditions; crashes and new error
+	// signatures stay reported for a while after their last occurrence.
+	Last     int64   `json:"last"`
 	Value    float64 `json:"value"`
 	Baseline float64 `json:"baseline"`
 	// Score ranks anomalies: a z-score, ratio or fixed weight.
@@ -202,7 +206,7 @@ func detectOne(s Series) []Anomaly {
 			continue
 		}
 		out = append(out, Anomaly{
-			Service: s.Service, Kind: ck.kind, Start: s.Minutes[runStart].TS,
+			Service: s.Service, Kind: ck.kind, Start: s.Minutes[runStart].TS, Last: s.Minutes[n-1].TS,
 			Value: last.v, Baseline: last.b, Score: last.score, Detail: last.detail,
 		})
 	}
@@ -215,7 +219,7 @@ func detectOne(s Series) []Anomaly {
 			}
 			if cnt > 0 {
 				out = append(out, Anomaly{
-					Service: s.Service, Kind: k, Start: s.Minutes[i].TS, Value: float64(cnt), Score: 10,
+					Service: s.Service, Kind: k, Start: s.Minutes[i].TS, Last: s.Minutes[i].TS, Value: float64(cnt), Score: 10,
 					Detail: fmt.Sprintf("a %s container %s", s.Service, what),
 				})
 				break
@@ -343,12 +347,15 @@ func newErrors(service string, mins []Minute, sens Sensitivity) []Anomaly {
 	if n < 2 {
 		return nil
 	}
-	firstSeen := map[int64]int{}
+	firstSeen, lastSeen := map[int64]int{}, map[int64]int{}
 	totals := map[int64]float64{}
 	for i := max(0, n-NewErrorActive); i < n; i++ {
 		for fp, c := range mins[i].Fingerprints {
 			if _, ok := firstSeen[fp]; !ok {
 				firstSeen[fp] = i
+			}
+			if c > 0 {
+				lastSeen[fp] = i
 			}
 			totals[fp] += c
 		}
@@ -370,7 +377,7 @@ func newErrors(service string, mins []Minute, sens Sensitivity) []Anomaly {
 			continue
 		}
 		out = append(out, Anomaly{
-			Service: service, Kind: NewError, Start: mins[f].TS, Value: totals[fp], Score: 5, Fingerprint: fp,
+			Service: service, Kind: NewError, Start: mins[f].TS, Last: mins[lastSeen[fp]].TS, Value: totals[fp], Score: 5, Fingerprint: fp,
 			Detail: fmt.Sprintf("a new error signature appeared %.0f times", totals[fp]),
 		})
 	}

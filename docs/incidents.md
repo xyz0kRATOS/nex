@@ -62,7 +62,9 @@ server:
   therefore gives one incident, not one per caller.
 - **Severity** is `critical` when any service's error rate reaches 10% or a
   container is killed for out-of-memory; otherwise `warning`.
-- An incident **resolves** after 5 minutes without anomalies. Its analysis is
+- An incident **resolves** after 5 minutes without anomalies. Crashes and new
+  error signatures stay listed for a while after they happen, but only their
+  actual occurrences count as activity. Its analysis is
   then frozen and its timeline ends with *Recovered*.
 
 ## Root cause
