@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"sync"
 	"time"
 )
@@ -183,7 +184,7 @@ func (c *idCache) flushSeen(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	stmt, err := tx.PrepareContext(ctx, "UPDATE "+c.table+" SET last_seen = max(last_seen, ?) WHERE id = ?") //nolint:gosec // constant
+	stmt, err := tx.PrepareContext(ctx, "UPDATE "+c.table+" SET last_seen = max(last_seen, ?) WHERE id = ?")
 	if err != nil {
 		_ = tx.Rollback()
 		return err
@@ -239,6 +240,25 @@ func (s *Store) TouchService(name, namespace string, ts int64) {
 	}
 	v.dirty = true
 	s.services[name] = v
+}
+
+// ServiceInfo is a known service and when it was seen.
+type ServiceInfo struct {
+	Name, Namespace string
+	First, Last     int64 // unix nanos
+}
+
+// ServiceList returns all known services from memory (including ones not
+// yet flushed to meta.db), sorted by name.
+func (s *Store) ServiceList() []ServiceInfo {
+	s.svcMu.Lock()
+	defer s.svcMu.Unlock()
+	out := make([]ServiceInfo, 0, len(s.services))
+	for name, v := range s.services {
+		out = append(out, ServiceInfo{Name: name, Namespace: v.namespace, First: v.first, Last: v.last})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out
 }
 
 // FlushMeta persists batched last-seen updates for services, resources and series.

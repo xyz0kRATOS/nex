@@ -339,7 +339,7 @@ func mergeRED(ctx context.Context, tx *sql.Tx, table string, minute int64, a, b 
 		c = &cell{calls: c.calls + calls, errors: c.errors + errs, durSum: c.durSum + durSum, sk: sk}
 	}
 	enc, _ := sk.MarshalBinary()
-	_, err = tx.ExecContext(ctx, "INSERT OR REPLACE INTO "+table+" (ts, "+colA+", "+colB+", calls, errors, dur_sum, sketch) VALUES (?,?,?,?,?,?,?)", //nolint:gosec // table and columns are fixed by the caller, values are bound
+	_, err = tx.ExecContext(ctx, "INSERT OR REPLACE INTO "+table+" (ts, "+colA+", "+colB+", calls, errors, dur_sum, sketch) VALUES (?,?,?,?,?,?,?)",
 		minute, a, b, c.calls, c.errors, c.durSum, enc)
 	return err
 }

@@ -1,19 +1,43 @@
-// Package server wires up nex-server. M1 provides the HTTP skeleton with
-// health endpoints; ingestion, storage and the query API arrive in M3.
+// Package server wires up nex-server: OTLP ingestion (gRPC and HTTP), the
+// storage writer and aggregators, the REST API with live tail, and
+// background maintenance.
 package server
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
+	"runtime"
+	"strings"
+	"sync"
 	"time"
+
+	"github.com/shirou/gopsutil/v4/process"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/keepalive"
+	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/status"
 
 	"github.com/xyz0kRATOS/nex/internal/cli"
 	"github.com/xyz0kRATOS/nex/internal/config"
 	"github.com/xyz0kRATOS/nex/internal/health"
+	_ "github.com/xyz0kRATOS/nex/internal/otlpgrpc" // zstd compressor for gRPC ingest
+	"github.com/xyz0kRATOS/nex/internal/otlprecv"
+	"github.com/xyz0kRATOS/nex/internal/server/api"
+	"github.com/xyz0kRATOS/nex/internal/server/auth"
+	"github.com/xyz0kRATOS/nex/internal/server/ingest"
+	"github.com/xyz0kRATOS/nex/internal/server/query"
+	"github.com/xyz0kRATOS/nex/internal/server/store"
+	"github.com/xyz0kRATOS/nex/internal/version"
 )
+
+// MaxOTLPBody bounds one decompressed OTLP request.
+const MaxOTLPBody = 32 << 20
 
 // App is the nex-server command definition.
 var App = cli.App{
@@ -26,23 +50,156 @@ var App = cli.App{
 	Run: Run,
 }
 
-// Handler builds the server's HTTP routes.
-func Handler(h *health.Registry) http.Handler {
-	mux := http.NewServeMux()
-	h.Register(mux)
-	return mux
-}
-
 // Run starts nex-server and blocks until ctx is cancelled.
 func Run(ctx context.Context, l config.Loaded, log *slog.Logger) error {
 	cfg := l.Config.Server
 	if err := os.MkdirAll(cfg.DataDir, 0o750); err != nil {
 		return fmt.Errorf("create data dir: %w", err)
 	}
+	st, err := store.Open(ctx, cfg.DataDir)
+	if err != nil {
+		return fmt.Errorf("open storage: %w", err)
+	}
+	defer st.Close()
 
+	au := auth.New(st.Meta)
+	if err := au.Bootstrap(ctx, cfg.Auth, log); err != nil {
+		return fmt.Errorf("bootstrap auth: %w", err)
+	}
+
+	hub := api.NewHub()
+	w := store.NewWriter(st, log.With("component", "writer"))
+	w.OnCommit = hub.Publish
+	agg := ingest.NewAggregator(st)
+	in := ingest.New(st, w, agg)
+	jb := &jobs{s: st, in: in, agg: agg, au: au, ret: cfg.Retention, log: log.With("component", "jobs")}
+
+	started := time.Now()
+	proc, _ := process.NewProcess(int32(os.Getpid())) //nolint:gosec // pids fit
+	statusFn := func() map[string]any {
+		var ms runtime.MemStats
+		runtime.ReadMemStats(&ms)
+		var rss uint64
+		if proc != nil {
+			if mi, err := proc.MemoryInfo(); err == nil {
+				rss = mi.RSS
+			}
+		}
+		return map[string]any{
+			"version": version.Get(), "uptime_seconds": int64(time.Since(started).Seconds()),
+			"storage_bytes": st.Usage(), "writer": w.Stats(), "ingested": in.Stats(), "aggregator": agg.Stats(),
+			"live_tails": hub.Subscribers(),
+			"process":    map[string]any{"rss_bytes": rss, "heap_bytes": ms.HeapAlloc, "goroutines": runtime.NumGoroutine()},
+		}
+	}
+
+	// Writer runs on its own context so it can drain after listeners stop.
+	writerCtx, stopWriter := context.WithCancel(context.WithoutCancel(ctx))
+	writerDone := make(chan struct{})
+	go func() { w.Run(writerCtx); close(writerDone) }()
+
+	runCtx, stop := context.WithCancel(ctx)
+	defer stop()
+	var wg sync.WaitGroup
+	wg.Go(func() { jb.run(runCtx) })
+
+	// --- OTLP/gRPC
+	lc := net.ListenConfig{}
+	gln, err := lc.Listen(ctx, "tcp", cfg.OTLP.GRPCListen)
+	if err != nil {
+		stopWriter()
+		<-writerDone
+		return fmt.Errorf("otlp grpc listen: %w", err)
+	}
+	gs := grpc.NewServer(
+		grpc.MaxRecvMsgSize(MaxOTLPBody),
+		grpc.UnaryInterceptor(ingestAuthInterceptor(au)),
+		grpc.KeepaliveEnforcementPolicy(keepalive.EnforcementPolicy{MinTime: 20 * time.Second, PermitWithoutStream: true}),
+	)
+	otlprecv.RegisterGRPC(gs, in)
+	wg.Go(func() {
+		log.Info("otlp grpc listening", "addr", gln.Addr().String())
+		if err := gs.Serve(gln); err != nil && !errors.Is(err, grpc.ErrServerStopped) {
+			log.Error("otlp grpc server", "err", err)
+			stop()
+		}
+	})
+
+	// --- HTTP: health, OTLP/HTTP, API
 	reg := health.New(2 * time.Second)
 	reg.Add("data_dir", health.DirWritable(cfg.DataDir))
+	reg.Add("storage", st.Ping)
+	mux := http.NewServeMux()
+	reg.Register(mux)
+	otlpMux := http.NewServeMux()
+	otlprecv.RegisterHTTP(otlpMux, in, MaxOTLPBody)
+	mux.Handle("/v1/", ingestAuthHTTP(au, otlpMux))
+	(&api.API{
+		Engine: query.NewEngine(st), Auth: au, Store: st, Writer: w, Tail: hub,
+		Retention: cfg.Retention, SessionTTL: cfg.Auth.SessionTTL.Std(), Status: statusFn,
+		Log: log.With("component", "api"),
+	}).Register(mux)
 
-	srv := cli.NewHTTPServer(cfg.HTTP.Listen, Handler(reg))
-	return cli.Serve(ctx, srv, cfg.HTTP.TLS, log)
+	srv := cli.NewHTTPServer(cfg.HTTP.Listen, securityHeaders(mux))
+	httpErr := cli.Serve(runCtx, srv, cfg.HTTP.TLS, log)
+
+	// Shutdown: stop accepting telemetry, drain the writer, flush aggregates.
+	stop()
+	stopped := make(chan struct{})
+	go func() { gs.GracefulStop(); close(stopped) }()
+	select {
+	case <-stopped:
+	case <-time.After(10 * time.Second):
+		gs.Stop()
+	}
+	wg.Wait()
+	stopWriter()
+	<-writerDone
+	jb.shutdown(context.Background())
+	log.Info("storage flushed", "rows_written", w.Stats().RowsWritten)
+	return httpErr
+}
+
+// ingestAuthInterceptor requires an ingest token on OTLP/gRPC calls.
+func ingestAuthInterceptor(au *auth.Auth) grpc.UnaryServerInterceptor {
+	return func(ctx context.Context, req any, _ *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
+		md, _ := metadata.FromIncomingContext(ctx)
+		var tok string
+		if v := md.Get("authorization"); len(v) > 0 {
+			tok = strings.TrimSpace(strings.TrimPrefix(strings.TrimPrefix(v[0], "Bearer "), "bearer "))
+		}
+		if _, _, err := au.VerifyToken(ctx, tok, auth.KindIngest); err != nil {
+			return nil, status.Error(codes.Unauthenticated, "a valid ingest token is required (authorization: Bearer nexi_...)")
+		}
+		return handler(ctx, req)
+	}
+}
+
+// ingestAuthHTTP requires an ingest token on OTLP/HTTP requests.
+func ingestAuthHTTP(au *auth.Auth, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := r.Header.Get("Authorization")
+		tok := ""
+		if len(h) > 7 && strings.EqualFold(h[:7], "bearer ") {
+			tok = strings.TrimSpace(h[7:])
+		}
+		if _, _, err := au.VerifyToken(r.Context(), tok, auth.KindIngest); err != nil {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = w.Write([]byte(`{"code":16,"message":"a valid ingest token is required (Authorization: Bearer nexi_...)"}`))
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// securityHeaders adds conservative browser security headers.
+func securityHeaders(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("X-Frame-Options", "DENY")
+		h.Set("Referrer-Policy", "same-origin")
+		next.ServeHTTP(w, r)
+	})
 }

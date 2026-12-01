@@ -1,0 +1,307 @@
+// Package api serves nex-server's REST API under /api/v1. Reads need a read
+// token (Authorization: Bearer nexr_...) or a dashboard session cookie;
+// posting deploy events accepts an ingest token.
+package api
+
+import (
+	"context"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"net"
+	"net/http"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/xyz0kRATOS/nex/internal/config"
+	"github.com/xyz0kRATOS/nex/internal/server/auth"
+	"github.com/xyz0kRATOS/nex/internal/server/query"
+	"github.com/xyz0kRATOS/nex/internal/server/store"
+)
+
+// SessionCookie is the dashboard session cookie name.
+const SessionCookie = "nex_session"
+
+// Status reports server internals for /api/v1/status.
+type Status func() map[string]any
+
+// API holds handler dependencies.
+type API struct {
+	Engine     *query.Engine
+	Auth       *auth.Auth
+	Store      *store.Store
+	Writer     *store.Writer
+	Tail       *Hub
+	Retention  config.RetentionConfig
+	SessionTTL time.Duration
+	Status     Status
+	Log        *slog.Logger
+
+	limiter *limiter
+}
+
+// Register mounts the API on mux.
+func (a *API) Register(mux *http.ServeMux) {
+	a.limiter = newLimiter(10, time.Minute)
+	read := a.requireRead
+	mux.HandleFunc("POST /api/v1/auth/login", a.login)
+	mux.HandleFunc("POST /api/v1/auth/logout", a.logout)
+	mux.Handle("GET /api/v1/auth/me", read(http.HandlerFunc(a.me)))
+
+	mux.Handle("GET /api/v1/status", read(http.HandlerFunc(a.status)))
+	mux.Handle("GET /api/v1/services", read(http.HandlerFunc(a.services)))
+	mux.Handle("GET /api/v1/services/{name}/red", read(http.HandlerFunc(a.red)))
+	mux.Handle("GET /api/v1/edges", read(http.HandlerFunc(a.edges)))
+	mux.Handle("GET /api/v1/logs", read(http.HandlerFunc(a.logs)))
+	mux.Handle("GET /api/v1/logs/tail", read(http.HandlerFunc(a.tail)))
+	mux.Handle("GET /api/v1/errors", read(http.HandlerFunc(a.topErrors)))
+	mux.Handle("GET /api/v1/traces", read(http.HandlerFunc(a.traces)))
+	mux.Handle("GET /api/v1/traces/{id}", read(http.HandlerFunc(a.trace)))
+	mux.Handle("GET /api/v1/metrics", read(http.HandlerFunc(a.metricNames)))
+	mux.Handle("GET /api/v1/metrics/query", read(http.HandlerFunc(a.metricQuery)))
+	mux.Handle("GET /api/v1/events", read(http.HandlerFunc(a.events)))
+	mux.Handle("POST /api/v1/events", a.requireIngestOrAdmin(http.HandlerFunc(a.postEvent)))
+}
+
+// ------------------------------------------------------------------- auth ---
+
+type principalKey struct{}
+
+// Principal is who made a request.
+type Principal struct {
+	User    *auth.User
+	TokenID int64
+}
+
+func bearer(r *http.Request) string {
+	h := r.Header.Get("Authorization")
+	if len(h) > 7 && strings.EqualFold(h[:7], "bearer ") {
+		return strings.TrimSpace(h[7:])
+	}
+	return ""
+}
+
+func (a *API) principal(r *http.Request, tokenKinds ...string) (Principal, bool) {
+	if tok := bearer(r); tok != "" {
+		for _, k := range tokenKinds {
+			if id, _, err := a.Auth.VerifyToken(r.Context(), tok, k); err == nil {
+				return Principal{TokenID: id}, true
+			}
+		}
+		return Principal{}, false
+	}
+	if c, err := r.Cookie(SessionCookie); err == nil {
+		if u, err := a.Auth.SessionUser(r.Context(), c.Value); err == nil {
+			return Principal{User: &u}, true
+		}
+	}
+	return Principal{}, false
+}
+
+func (a *API) requireRead(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		p, ok := a.principal(r, auth.KindRead)
+		if !ok {
+			writeErr(w, http.StatusUnauthorized, "authentication required: a read token or a session")
+			return
+		}
+		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), principalKey{}, p)))
+	})
+}
+
+func (a *API) requireIngestOrAdmin(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		p, ok := a.principal(r, auth.KindIngest)
+		if !ok || (p.User != nil && p.User.Role != auth.RoleAdmin) {
+			writeErr(w, http.StatusUnauthorized, "an ingest token or an admin session is required")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (a *API) login(w http.ResponseWriter, r *http.Request) {
+	ip := clientIP(r)
+	if !a.limiter.allow(ip) {
+		w.Header().Set("Retry-After", "60")
+		writeErr(w, http.StatusTooManyRequests, "too many login attempts; try again in a minute")
+		return
+	}
+	var body struct{ Email, Password string }
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&body); err != nil {
+		writeErr(w, http.StatusBadRequest, "expected JSON {email, password}")
+		return
+	}
+	u, err := a.Auth.Login(r.Context(), body.Email, body.Password)
+	if err != nil {
+		if errors.Is(err, auth.ErrInvalid) {
+			writeErr(w, http.StatusUnauthorized, "invalid email or password")
+			return
+		}
+		a.internal(w, err)
+		return
+	}
+	secret, exp, err := a.Auth.CreateSession(r.Context(), u.ID, a.SessionTTL)
+	if err != nil {
+		a.internal(w, err)
+		return
+	}
+	// Secure follows the request scheme so plain-HTTP localhost installs work;
+	// behind TLS (or a proxy setting X-Forwarded-Proto) it is always set.
+	http.SetCookie(w, &http.Cookie{ //nolint:gosec // Secure is set whenever the request is HTTPS
+		Name: SessionCookie, Value: secret, Path: "/", Expires: exp, HttpOnly: true,
+		SameSite: http.SameSiteLaxMode, Secure: isHTTPS(r),
+	})
+	writeJSON(w, http.StatusOK, u)
+}
+
+func (a *API) logout(w http.ResponseWriter, r *http.Request) {
+	if c, err := r.Cookie(SessionCookie); err == nil {
+		_ = a.Auth.DeleteSession(r.Context(), c.Value)
+	}
+	http.SetCookie(w, &http.Cookie{Name: SessionCookie, Value: "", Path: "/", MaxAge: -1, //nolint:gosec // expiring cookie; Secure follows the scheme
+		HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: isHTTPS(r)})
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (a *API) me(w http.ResponseWriter, r *http.Request) {
+	p, _ := r.Context().Value(principalKey{}).(Principal)
+	if p.User != nil {
+		writeJSON(w, http.StatusOK, p.User)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"token_id": p.TokenID, "role": "read"})
+}
+
+func isHTTPS(r *http.Request) bool {
+	return r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
+}
+
+func clientIP(r *http.Request) string {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return r.RemoteAddr
+	}
+	return host
+}
+
+// limiter allows n attempts per window per key.
+type limiter struct {
+	mu     sync.Mutex
+	n      int
+	window time.Duration
+	hits   map[string][]time.Time
+}
+
+func newLimiter(n int, window time.Duration) *limiter {
+	return &limiter{n: n, window: window, hits: map[string][]time.Time{}}
+}
+
+func (l *limiter) allow(key string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	now := time.Now()
+	recent := l.hits[key][:0]
+	for _, t := range l.hits[key] {
+		if now.Sub(t) < l.window {
+			recent = append(recent, t)
+		}
+	}
+	if len(recent) >= l.n {
+		l.hits[key] = recent
+		return false
+	}
+	l.hits[key] = append(recent, now)
+	if len(l.hits) > 10000 { // bound memory under a spray of addresses
+		l.hits = map[string][]time.Time{}
+	}
+	return true
+}
+
+// ---------------------------------------------------------------- helpers ---
+
+func writeJSON(w http.ResponseWriter, code int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(code)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func writeErr(w http.ResponseWriter, code int, msg string) {
+	writeJSON(w, code, map[string]string{"error": msg})
+}
+
+func (a *API) internal(w http.ResponseWriter, err error) {
+	a.Log.Error("api error", "err", err)
+	writeErr(w, http.StatusInternalServerError, "internal error")
+}
+
+// timeRange parses from/to. Accepted forms: RFC 3339, unix seconds or
+// milliseconds, "now", and "now-<duration>" (e.g. now-15m, now-7d).
+// Defaults: the last hour.
+func timeRange(r *http.Request) (time.Time, time.Time, error) {
+	now := time.Now()
+	to, err := parseTime(r.URL.Query().Get("to"), now, now)
+	if err != nil {
+		return time.Time{}, time.Time{}, errors.New("to: " + err.Error())
+	}
+	from, err := parseTime(r.URL.Query().Get("from"), now, to.Add(-time.Hour))
+	if err != nil {
+		return time.Time{}, time.Time{}, errors.New("from: " + err.Error())
+	}
+	if !from.Before(to) {
+		return time.Time{}, time.Time{}, errors.New("from must be before to")
+	}
+	return from, to, nil
+}
+
+func parseTime(s string, now, def time.Time) (time.Time, error) {
+	s = strings.TrimSpace(s)
+	switch {
+	case s == "":
+		return def, nil
+	case s == "now":
+		return now, nil
+	case strings.HasPrefix(s, "now-"):
+		d, err := config.ParseDuration(s[4:])
+		if err != nil {
+			return time.Time{}, err
+		}
+		return now.Add(-d.Std()), nil
+	}
+	if n, err := strconv.ParseInt(s, 10, 64); err == nil {
+		if n > 1e12 {
+			return time.UnixMilli(n), nil
+		}
+		return time.Unix(n, 0), nil
+	}
+	t, err := time.Parse(time.RFC3339Nano, s)
+	if err != nil {
+		return time.Time{}, errors.New("use RFC 3339, unix seconds, or now-<duration>")
+	}
+	return t, nil
+}
+
+func intParam(r *http.Request, name string, def int) int {
+	if v, err := strconv.Atoi(r.URL.Query().Get(name)); err == nil {
+		return v
+	}
+	return def
+}
+
+func durParam(r *http.Request, name string) (time.Duration, error) {
+	v := r.URL.Query().Get(name)
+	if v == "" {
+		return 0, nil
+	}
+	d, err := config.ParseDuration(v)
+	return d.Std(), err
+}
+
+func decodeHexID(s string, n int) ([]byte, bool) {
+	b, err := hex.DecodeString(strings.ToLower(s))
+	return b, err == nil && len(b) == n
+}

@@ -18,6 +18,13 @@ linters:
     - unconvert
     - usestdlibvars
   settings:
+    gosec:
+      excludes:
+        # Unchecked errors are errcheck's job (with std-error-handling exclusions).
+        - G104
+        # Queries are assembled from constant SQL fragments; every value is bound
+        # with ? placeholders, so concatenation never carries user input.
+        - G202
     nolintlint:
       require-explanation: true
       require-specific: true
