@@ -173,7 +173,7 @@ var messages = []struct {
 func randID(n int) []byte {
 	b := make([]byte, n)
 	for i := range b {
-		b[i] = byte(rand.IntN(256))
+		b[i] = byte(rand.UintN(256)) //nolint:gosec // UintN(256) always fits in a byte
 	}
 	return b
 }

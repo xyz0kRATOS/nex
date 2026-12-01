@@ -45,6 +45,9 @@ linters:
       # The demo shop uses math/rand for simulated latency and faults.
       - path: demo/
         linters: [gosec]
+      # Benchmarks generate synthetic data with math/rand.
+      - path: test/bench/
+        text: G404
 
 formatters:
   enable:
