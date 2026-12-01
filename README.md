@@ -14,10 +14,11 @@ and an explained guess at the root-cause service.
 - **Self-contained:** one `docker compose up`, embedded storage, no cloud
   account, no telemetry sent anywhere.
 
-> **Status: early development (milestone M2 of 7).** The agent collects host
-> metrics, Docker container metrics, logs and events, log files and OTLP from
-> local apps, and buffers to disk. The server's ingestion and storage arrive in
-> M3; until then the agent spools what it collects. See the [roadmap](#roadmap).
+> **Status: early development (milestone M3 of 7).** The agent collects host,
+> container and application telemetry; the server stores it, links logs to
+> traces, computes per-service request/error/latency stats and service
+> dependencies, and serves a REST API with live tail. The dashboard arrives in
+> M4 and incident detection in M7. See the [roadmap](#roadmap).
 
 ## Quickstart
 
@@ -27,14 +28,46 @@ Requires Docker with Compose v2.
 git clone https://github.com/xyz0kRATOS/nex.git
 cd nex
 docker compose up -d --build --wait
-curl http://localhost:8080/healthz
 ```
 
-Stop it with `docker compose down` (data volumes are kept; add `-v` to delete them).
+On first start the server creates an admin account and prints a generated
+password once (set `NEX_ADMIN_PASSWORD` in `.env` to choose it instead):
 
-To put the dashboard behind HTTPS with an automatic Let's Encrypt certificate,
-set `NEX_DOMAIN` and `NEX_HTTP_BIND=127.0.0.1` in `.env`, then
-`docker compose --profile tls up -d`.
+```sh
+docker compose logs nex-server | grep "first admin"
+```
+
+The bundled agent starts collecting this host's metrics and every container's
+logs, metrics and lifecycle events right away; its ingest token is provisioned
+automatically.
+
+To see a multi-service app with traces, start the demo shop and break it:
+
+```sh
+docker compose --profile demo up -d --build
+curl -X POST localhost:8082/fault -d '{"mode":"error","error_rate":0.5}'
+```
+
+Until the dashboard lands (M4), query the API with a read token:
+
+```sh
+TOKEN=$(docker compose exec -T nex-server nexctl token create --kind read --name me)
+curl -H "Authorization: Bearer $TOKEN" "localhost:8080/api/v1/services?from=now-15m"
+curl -H "Authorization: Bearer $TOKEN" "localhost:8080/api/v1/errors?from=now-15m"
+curl -H "Authorization: Bearer $TOKEN" "localhost:8080/api/v1/logs?q=service:payments%20level:error"
+```
+
+Stop with `docker compose down` (data volumes are kept; add `-v` to delete them).
+For HTTPS with an automatic certificate, set `NEX_DOMAIN` and
+`NEX_HTTP_BIND=127.0.0.1` in `.env`, then `docker compose --profile tls up -d`.
+
+### Monitoring other hosts
+
+Create an ingest token and run the agent there (see [docs/agent.md](docs/agent.md)):
+
+```sh
+docker compose exec nex-server nexctl token create --kind ingest --name web-2
+```
 
 ## Configuration
 
@@ -53,7 +86,7 @@ nex-server config validate
 | Port | Component | Purpose |
 |---|---|---|
 | 8080 | nex-server | Dashboard, REST API, OTLP/HTTP |
-| 4317 | nex-server | OTLP/gRPC from agents (published from M3) |
+| 4317 | nex-server | OTLP/gRPC from agents and SDKs (ingest token required) |
 | 127.0.0.1:4317/4318 | nex-agent | OTLP from local apps |
 | 127.0.0.1:13133 | nex-agent | Health endpoint |
 
@@ -63,8 +96,8 @@ nex-server config validate
 |---|---|---|
 | M1 | Repo scaffold, CI, compose, config, health endpoints | done |
 | M2 | Agent: host + Docker metrics and logs, file tailing, OTLP receiver, disk spool | done |
-| M3 | Server: OTLP ingest, SQLite storage, retention, query API, minimal demo app | next |
-| M4 | Dashboard: services, logs, metrics, live tail, login | planned |
+| M3 | Server: OTLP ingest, SQLite storage, retention, query API, minimal demo app | done |
+| M4 | Dashboard: services, logs, metrics, live tail, login | next |
 | M5 | Traces: waterfall, log–trace linking, per-edge latency | planned |
 | M6 | Service dependency graph and health scores | planned |
 | M7 | Incident detection, evidence timeline, root-cause hints | planned |
@@ -72,10 +105,12 @@ nex-server config validate
 ## Documentation
 
 - [Architecture](docs/architecture.md)
+- [Connecting your applications (OpenTelemetry, log/trace linking)](docs/instrumentation.md)
 - [Agent: what it collects, delivery guarantees, running it](docs/agent.md)
+- [REST API and search syntax](docs/api.md)
 - [Configuration reference](docs/config.md)
 - [Security notes](docs/security.md)
-- [Benchmarks](docs/benchmarks/agent.md)
+- Benchmarks: [agent](docs/benchmarks/agent.md), [server](docs/benchmarks/server.md)
 - [Development](docs/development.md)
 
 ## License

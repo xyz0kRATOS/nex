@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -668,24 +669,29 @@ type ErrorGroup struct {
 	LastSeen    time.Time `json:"last_seen"`
 }
 
-// TopErrors returns the most frequent warning+ log signatures in [from, to).
+// TopErrors returns the most frequent warning+ log signatures in [from, to),
+// from the per-minute error_counts rollups (hourly ones for ranges over two days).
 func (e *Engine) TopErrors(ctx context.Context, from, to time.Time, service string, limit int) ([]ErrorGroup, error) {
 	if limit <= 0 || limit > 200 {
 		limit = 20
+	}
+	parts := e.s.Roll1m
+	if to.Sub(from) > 48*time.Hour {
+		parts = e.s.Roll1h
 	}
 	type key struct {
 		fp  int64
 		svc string
 	}
 	counts := map[key]*ErrorGroup{}
-	where, args := "ts >= ? AND ts < ? AND fp <> 0", []any{from.UnixNano(), to.UnixNano()}
+	where, args := "ts >= ? AND ts < ?", []any{from.Unix(), to.Unix()}
 	if service != "" {
 		where += " AND service = ?"
 		args = append(args, service)
 	}
-	for _, k := range e.s.Logs.Keys(from, to) {
-		err := withPartition(ctx, e.s.Logs, k, func(db *sql.DB) error {
-			rs, err := db.QueryContext(ctx, "SELECT fp, service, max(sev), count(*), min(ts), max(ts) FROM logs WHERE "+where+" GROUP BY fp, service", args...)
+	for _, k := range parts.Keys(from, to) {
+		err := withPartition(ctx, parts, k, func(db *sql.DB) error {
+			rs, err := db.QueryContext(ctx, "SELECT fp, service, max(sev), sum(count), min(ts), max(ts) FROM error_counts WHERE "+where+" GROUP BY fp, service", args...)
 			if err != nil {
 				return err
 			}
@@ -699,15 +705,15 @@ func (e *Engine) TopErrors(ctx context.Context, from, to time.Time, service stri
 				}
 				g := counts[key{fp, svc}]
 				if g == nil {
-					g = &ErrorGroup{Fingerprint: fmt.Sprint(fp), Service: svc, FirstSeen: time.Unix(0, first).UTC()}
+					g = &ErrorGroup{Fingerprint: strconv.FormatInt(fp, 10), Service: svc, FirstSeen: time.Unix(first, 0).UTC()}
 					counts[key{fp, svc}] = g
 				}
 				g.Count += n
 				g.Severity = max(g.Severity, sev)
-				if t := time.Unix(0, first).UTC(); t.Before(g.FirstSeen) {
+				if t := time.Unix(first, 0).UTC(); t.Before(g.FirstSeen) {
 					g.FirstSeen = t
 				}
-				if t := time.Unix(0, last).UTC(); t.After(g.LastSeen) {
+				if t := time.Unix(last, 0).UTC(); t.After(g.LastSeen) {
 					g.LastSeen = t
 				}
 			}
@@ -721,7 +727,12 @@ func (e *Engine) TopErrors(ctx context.Context, from, to time.Time, service stri
 	for _, g := range counts {
 		out = append(out, *g)
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Count > out[j].Count })
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Count != out[j].Count {
+			return out[i].Count > out[j].Count
+		}
+		return out[i].Fingerprint < out[j].Fingerprint
+	})
 	out = out[:min(len(out), limit)]
 	for i := range out {
 		_ = e.s.Meta.QueryRowContext(ctx, "SELECT template FROM log_fingerprints WHERE fp = ? AND service = ?", out[i].Fingerprint, out[i].Service).Scan(&out[i].Template)

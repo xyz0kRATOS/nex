@@ -221,7 +221,26 @@ func (j *jobs) rollupHour(ctx context.Context, h time.Time) error {
 	if err != nil {
 		return err
 	}
-	if len(metrics)+len(red)+len(edges) == 0 {
+	type errAgg struct {
+		sev   int32
+		count int64
+	}
+	errCounts := map[[2]string]*errAgg{}
+	erows, err := src.DB.QueryContext(ctx, `SELECT service, fp, max(sev), sum(count) FROM error_counts WHERE ts >= ? AND ts < ? GROUP BY service, fp`, from, to)
+	if err != nil {
+		return err
+	}
+	for erows.Next() {
+		var svc, fp string
+		var a errAgg
+		if err := erows.Scan(&svc, &fp, &a.sev, &a.count); err != nil {
+			erows.Close()
+			return err
+		}
+		errCounts[[2]string{svc, fp}] = &a
+	}
+	erows.Close()
+	if len(metrics)+len(red)+len(edges)+len(errCounts) == 0 {
 		return nil
 	}
 
@@ -256,6 +275,12 @@ func (j *jobs) rollupHour(ctx context.Context, h time.Time) error {
 	}
 	if err := write("service_edges", "parent", "child", edges); err != nil {
 		return fail(err)
+	}
+	for k, a := range errCounts {
+		if _, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO error_counts (ts, service, fp, sev, count) VALUES (?,?,?,?,?)`,
+			from, k[0], k[1], a.sev, a.count); err != nil {
+			return fail(err)
+		}
 	}
 	return tx.Commit()
 }

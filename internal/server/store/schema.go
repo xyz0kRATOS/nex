@@ -96,7 +96,8 @@ CREATE TABLE kv (
 	value TEXT NOT NULL
 ) WITHOUT ROWID`}
 
-var logsSchema = []string{`
+var logsSchema = []string{
+	`
 CREATE TABLE logs (
 	id          INTEGER PRIMARY KEY,
 	ts          INTEGER NOT NULL,
@@ -115,7 +116,11 @@ CREATE INDEX logs_ts ON logs(ts);
 CREATE INDEX logs_service_ts ON logs(service, ts);
 CREATE INDEX logs_fp_ts ON logs(fp, ts);
 CREATE INDEX logs_trace ON logs(trace_id) WHERE trace_id IS NOT NULL;
-CREATE VIRTUAL TABLE logs_fts USING fts5(body, content='logs', content_rowid='id', tokenize='unicode61 remove_diacritics 2')`}
+CREATE VIRTUAL TABLE logs_fts USING fts5(body, content='logs', content_rowid='id', tokenize='unicode61 remove_diacritics 2')`,
+	// 2: only warning+ records carry a fingerprint; index just those.
+	`DROP INDEX logs_fp_ts;
+CREATE INDEX logs_fp_ts ON logs(fp, ts) WHERE fp <> 0`,
+}
 
 var spansSchema = []string{`
 CREATE TABLE spans (
@@ -168,7 +173,8 @@ CREATE TABLE hist_points (
 ) WITHOUT ROWID`}
 
 // rollupSchema is shared by the 1-minute and 1-hour rollup files.
-var rollupSchema = []string{`
+var rollupSchema = []string{
+	`
 CREATE TABLE metric_rollup (
 	series_id INTEGER NOT NULL,
 	ts        INTEGER NOT NULL,
@@ -201,4 +207,15 @@ CREATE TABLE service_edges (
 	sketch  BLOB NOT NULL,
 	PRIMARY KEY (parent, child, ts)
 ) WITHOUT ROWID;
-CREATE INDEX service_edges_ts ON service_edges(ts)`}
+CREATE INDEX service_edges_ts ON service_edges(ts)`,
+	// 2: per-minute counts of each error signature (top errors, spike detection).
+	`CREATE TABLE error_counts (
+	ts      INTEGER NOT NULL,
+	service TEXT NOT NULL,
+	fp      INTEGER NOT NULL,
+	sev     INTEGER NOT NULL,
+	count   INTEGER NOT NULL,
+	PRIMARY KEY (service, fp, ts)
+) WITHOUT ROWID;
+CREATE INDEX error_counts_ts ON error_counts(ts)`,
+}

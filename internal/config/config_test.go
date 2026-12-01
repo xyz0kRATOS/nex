@@ -151,8 +151,9 @@ func TestValidationErrors(t *testing.T) {
 	a.Agent.Server.Endpoint = "nohost"
 	a.Agent.Collectors.Files = []FileCollector{{Service: "x"}}
 	a.Agent.Pipeline.SpoolMaxBytes = 10
+	a.Agent.Server.Token = "nexi_abc\n"
 	err = a.ValidateAgent()
-	for _, want := range []string{"agent.server.endpoint", "files[0].include", "spool_max_bytes"} {
+	for _, want := range []string{"agent.server.endpoint", "files[0].include", "spool_max_bytes", "agent.server.token"} {
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("missing %q in: %v", want, err)
 		}

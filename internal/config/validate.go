@@ -67,6 +67,9 @@ func (c *Config) ValidateAgent() error {
 	if _, _, err := net.SplitHostPort(a.Server.Endpoint); err != nil {
 		errs = append(errs, fmt.Errorf("agent.server.endpoint: want host:port (got %q)", a.Server.Endpoint))
 	}
+	if strings.IndexFunc(a.Server.Token, func(r rune) bool { return r < 0x21 || r > 0x7e }) >= 0 {
+		errs = append(errs, errors.New("agent.server.token: contains whitespace or non-printable characters (check for a trailing newline)"))
+	}
 	if a.Server.Insecure && a.Server.CAFile != "" {
 		errs = append(errs, errors.New("agent.server: insecure and ca_file are mutually exclusive"))
 	}

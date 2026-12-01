@@ -34,6 +34,8 @@ by underscores. Precedence: defaults < file < environment.
 | `server.auth.bootstrap_admin_password` | `NEX_SERVER_AUTH_BOOTSTRAP_ADMIN_PASSWORD` |
 | `agent.server.endpoint` | `NEX_AGENT_SERVER_ENDPOINT` |
 | `agent.server.token` | `NEX_AGENT_SERVER_TOKEN` |
+| `agent.server.token_file` | `NEX_AGENT_SERVER_TOKEN_FILE` |
+| `server.auth.agent_token_file` | `NEX_SERVER_AUTH_AGENT_TOKEN_FILE` |
 | `agent.pipeline.spool_max_bytes` | `NEX_AGENT_PIPELINE_SPOOL_MAX_BYTES` |
 
 Two extra variables are not config fields:

@@ -1,0 +1,113 @@
+# Connecting your applications
+
+nex accepts standard OpenTelemetry (OTLP), so any OTel SDK works. There are
+three ways to get data in; most setups use all three.
+
+| What | How | Setup |
+|---|---|---|
+| Container logs, container and host metrics, restarts/OOM kills | nex-agent's Docker and host collectors | None: run the agent |
+| Traces (and optionally metrics/logs) | OTel SDK in your app → agent's local OTLP receiver | Set two environment variables |
+| Log files outside Docker | nex-agent file collector | One `files` entry in `nex.yaml` |
+
+## 1. Run the agent next to your services
+
+On the nex host, the bundled `compose.yaml` already runs one. On every other
+host, see [agent.md](agent.md#running-it). The agent listens for OTLP on
+`127.0.0.1:4317` (gRPC) and `127.0.0.1:4318` (HTTP). When it runs in Docker
+next to your containers, put them on a shared network and use `nex-agent:4317`.
+
+## 2. Point your OTel SDK at it
+
+Every OTel SDK reads the same environment variables:
+
+```sh
+OTEL_SERVICE_NAME=checkout
+OTEL_EXPORTER_OTLP_ENDPOINT=http://nex-agent:4317   # or http://127.0.0.1:4317 on the host
+OTEL_EXPORTER_OTLP_INSECURE=true                    # plaintext to the local agent
+```
+
+The agent adds host attributes and the ingest token, batches and buffers, so
+the app needs no nex-specific configuration.
+
+To send straight to the server instead (no agent), point the SDK at
+`https://nex.example.com:4317` and add the token:
+
+```sh
+OTEL_EXPORTER_OTLP_HEADERS="authorization=Bearer nexi_…"
+```
+
+### Language quick reference
+
+| Language | Packages | Notes |
+|---|---|---|
+| Go | `go.opentelemetry.io/otel`, `.../sdk`, `.../exporters/otlp/otlptrace/otlptracegrpc`, `go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp` | See `demo/main.go` for a complete minimal example. |
+| Node.js | `@opentelemetry/sdk-node`, `@opentelemetry/auto-instrumentations-node` | `node --require @opentelemetry/auto-instrumentations-node/register app.js` |
+| Python | `opentelemetry-distro`, `opentelemetry-exporter-otlp` | `opentelemetry-instrument python app.py` |
+| Java | OpenTelemetry Java agent | `java -javaagent:opentelemetry-javaagent.jar -jar app.jar` |
+| .NET | `OpenTelemetry.Extensions.Hosting`, `OpenTelemetry.Exporter.OpenTelemetryProtocol` | |
+
+Auto-instrumentation creates SERVER spans for incoming requests and CLIENT
+spans for outgoing calls and database queries. That is all nex needs to build
+request/error/latency (RED) stats per service and the dependency edges between
+services.
+
+## 3. Make logs link to traces
+
+nex links a log record to a trace when the record carries the trace id. With
+OTel log exporters this is automatic. For logs written to stdout and collected
+by the agent, include the ids in the line. Any of these forms is recognized:
+
+```json
+{"level":"error","msg":"charge failed","trace_id":"4bf92f3577b34da6a3ce929d0e0e4736","span_id":"00f067aa0ba902b7"}
+```
+
+```
+ERROR charge failed trace_id=4bf92f3577b34da6a3ce929d0e0e4736 span_id=00f067aa0ba902b7
+```
+
+```
+traceparent=00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01
+```
+
+Most OTel logging bridges (Go `slog`, Python `logging`, Java Logback/Log4j MDC,
+Node pino/winston instrumentations) can inject these fields. `demo/main.go`
+shows a ten-line `slog` handler that does it.
+
+Use **JSON logs** where you can: the level and message are read from standard
+keys (`level`/`severity`, `msg`/`message`), and other fields become searchable
+attributes (`attr.order_id:123`).
+
+## 4. Name your services
+
+The `service.name` shown in nex comes from:
+
+- traces and OTLP data: `OTEL_SERVICE_NAME` (or the `service.name` resource attribute)
+- container logs and metrics: the `nex.service` label, then the Compose service
+  name, then the container name
+
+Keep them the same for one service (for example, name the Compose service
+`checkout` and set `OTEL_SERVICE_NAME=checkout`), so its logs, metrics and
+traces line up.
+
+## 5. Mark deploys
+
+Post an event after each deploy so it appears on timelines:
+
+```sh
+curl -X POST https://nex.example.com/api/v1/events \
+  -H "Authorization: Bearer $NEX_INGEST_TOKEN" -H "Content-Type: application/json" \
+  -d '{"kind":"deploy","service":"checkout","title":"v1.4.2 (abc1234)"}'
+```
+
+Container restarts, exits and OOM kills are recorded automatically by the agent.
+
+## Try it with the demo
+
+```sh
+docker compose --profile demo up -d --build
+# 50% of payment calls fail:
+curl -X POST localhost:8082/fault -d '{"mode":"error","error_rate":0.5}'
+# add 1.5s latency to the payments database call:
+curl -X POST localhost:8082/fault -d '{"mode":"latency","latency_ms":1500}'
+curl -X POST localhost:8082/fault -d '{"mode":"none"}'
+```

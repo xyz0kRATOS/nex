@@ -162,6 +162,7 @@ func (in *Ingester) logRow(r res, lr *logspb.LogRecord, now int64) store.LogRow 
 		tmpl, fp := fingerprint.Of(body)
 		row.FP = fp
 		in.countFingerprint(fpKey{fp, r.service}, tmpl, sev, ts)
+		in.agg.Error(r.service, fp, sev, ts)
 	}
 	return row
 }

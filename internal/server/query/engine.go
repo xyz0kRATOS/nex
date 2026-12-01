@@ -231,7 +231,8 @@ func (e *Engine) Logs(ctx context.Context, q LogQuery) (LogResult, error) {
 			args = append(args, f.SpanID)
 		}
 		if f.FP != 0 {
-			where = append(where, "l.fp = ?")
+			// "fp <> 0" lets SQLite use the partial fingerprint index.
+			where = append(where, "l.fp <> 0 AND l.fp = ?")
 			args = append(args, f.FP)
 		}
 		if resIDs != nil {

@@ -33,6 +33,7 @@ func TestHourlyRollupAndRetention(t *testing.T) {
 			agg.Span(&store.SpanRow{Service: "api", Name: "GET /", Kind: 2, Start: start.UnixNano(), Dur: int64(10+m*10) * 1e6, SpanID: []byte{byte(m), byte(i), 0, 0, 0, 0, 0, 1}}, i == 0)
 		}
 		agg.Point(7, start.UnixMilli(), float64(m+1))
+		agg.Error("api", 42, 17, start.UnixNano())
 	}
 	if err := agg.Flush(ctx, true); err != nil {
 		t.Fatal(err)
@@ -60,6 +61,10 @@ func TestHourlyRollupAndRetention(t *testing.T) {
 	var n int
 	if err := h.DB.QueryRowContext(ctx, "SELECT min, max, last, count FROM metric_rollup WHERE series_id = 7").Scan(&mn, &mx, &last, &n); err != nil {
 		t.Fatal(err)
+	}
+	var errCount int
+	if err := h.DB.QueryRowContext(ctx, "SELECT count FROM error_counts WHERE service='api' AND fp=42 AND ts=?", hour.Unix()).Scan(&errCount); err != nil || errCount != 3 {
+		t.Errorf("hourly error count = %d (%v)", errCount, err)
 	}
 	h.Release()
 	if mn != 1 || mx != 3 || last != 3 || n != 3 {

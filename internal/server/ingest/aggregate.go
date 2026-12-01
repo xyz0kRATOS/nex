@@ -22,6 +22,7 @@ import (
 //     matched with the SERVER span they caused (or the peer name when the
 //     callee isn't instrumented, e.g. a database).
 //   - metric_rollup: min/max/sum/count/last per series.
+//   - error_counts: occurrences per error signature (log fingerprint).
 //
 // Rollup timestamps are unix seconds at the start of the minute (raw metric
 // points use unix milliseconds).
@@ -36,6 +37,7 @@ type Aggregator struct {
 	red     map[redKey]*cell
 	edges   map[edgeKey]*cell
 	metrics map[metricKey]*mcell
+	errs    map[errKey]*ecell
 
 	clients map[string]clientSpan // client span id -> info, waiting for its server span
 	servers map[string]serverSpan // parent (client) span id -> server span, waiting for its client
@@ -62,6 +64,17 @@ type edgeKey struct {
 type metricKey struct {
 	minute int64
 	series int64
+}
+
+type errKey struct {
+	minute  int64
+	service string
+	fp      int64
+}
+
+type ecell struct {
+	count int64
+	sev   int32
 }
 
 type cell struct {
@@ -103,7 +116,7 @@ type serverSpan struct {
 // NewAggregator returns an empty aggregator.
 func NewAggregator(s *store.Store) *Aggregator {
 	return &Aggregator{
-		s: s, red: map[redKey]*cell{}, edges: map[edgeKey]*cell{}, metrics: map[metricKey]*mcell{},
+		s: s, red: map[redKey]*cell{}, edges: map[edgeKey]*cell{}, metrics: map[metricKey]*mcell{}, errs: map[errKey]*ecell{},
 		clients: map[string]clientSpan{}, servers: map[string]serverSpan{},
 		PendingTTL: 30 * time.Second, MaxPending: 200_000,
 	}
@@ -202,6 +215,20 @@ func (a *Aggregator) Point(series, tsMs int64, v float64) {
 	}
 }
 
+// Error counts one fingerprinted (warning+) log record.
+func (a *Aggregator) Error(service string, fp int64, sev int32, tsNanos int64) {
+	k := errKey{minuteOf(tsNanos), service, fp}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	c := a.errs[k]
+	if c == nil {
+		c = &ecell{}
+		a.errs[k] = c
+	}
+	c.count++
+	c.sev = max(c.sev, sev)
+}
+
 // sweepLocked resolves client spans whose server span never arrived, using
 // the peer name (database, external API), and forgets stale server spans.
 func (a *Aggregator) sweepLocked(now time.Time) {
@@ -229,21 +256,22 @@ func (a *Aggregator) Flush(ctx context.Context, final bool) error {
 		now = now.Add(a.PendingTTL) // resolve everything pending
 	}
 	a.sweepLocked(now)
-	red, edges, metrics := a.red, a.edges, a.metrics
-	a.red, a.edges, a.metrics = map[redKey]*cell{}, map[edgeKey]*cell{}, map[metricKey]*mcell{}
+	red, edges, metrics, errCounts := a.red, a.edges, a.metrics, a.errs
+	a.red, a.edges, a.metrics, a.errs = map[redKey]*cell{}, map[edgeKey]*cell{}, map[metricKey]*mcell{}, map[errKey]*ecell{}
 	a.mu.Unlock()
 
 	type work struct {
 		red     map[redKey]*cell
 		edges   map[edgeKey]*cell
 		metrics map[metricKey]*mcell
+		errs    map[errKey]*ecell
 	}
 	byPart := map[store.Key]*work{}
 	get := func(minute int64) *work {
 		k := a.s.Roll1m.KeyFor(time.Unix(minute, 0))
 		w := byPart[k]
 		if w == nil {
-			w = &work{red: map[redKey]*cell{}, edges: map[edgeKey]*cell{}, metrics: map[metricKey]*mcell{}}
+			w = &work{red: map[redKey]*cell{}, edges: map[edgeKey]*cell{}, metrics: map[metricKey]*mcell{}, errs: map[errKey]*ecell{}}
 			byPart[k] = w
 		}
 		return w
@@ -256,6 +284,9 @@ func (a *Aggregator) Flush(ctx context.Context, final bool) error {
 	}
 	for k, c := range metrics {
 		get(k.minute).metrics[k] = c
+	}
+	for k, c := range errCounts {
+		get(k.minute).errs[k] = c
 	}
 
 	var errs []error
@@ -278,6 +309,13 @@ func (a *Aggregator) Flush(ctx context.Context, final bool) error {
 			}
 			for mk, c := range w.metrics {
 				if err := mergeMetric(ctx, tx, mk.minute, mk.series, c); err != nil {
+					return err
+				}
+			}
+			for ek, c := range w.errs {
+				if _, err := tx.ExecContext(ctx, `INSERT INTO error_counts (ts, service, fp, sev, count) VALUES (?,?,?,?,?)
+					ON CONFLICT(service, fp, ts) DO UPDATE SET count = count + excluded.count, sev = max(sev, excluded.sev)`,
+					ek.minute, ek.service, ek.fp, c.sev, c.count); err != nil {
 					return err
 				}
 			}

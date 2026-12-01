@@ -52,7 +52,14 @@ internal/
   otlpx/        OTLP protobuf helpers (attributes, metrics, OTLP/JSON)
   otlpgrpc/     zstd compressor, pass-through codec, otlptest sink
   otlprecv/     OTLP gRPC services + HTTP /v1/* handlers (agent receiver, server ingest)
-  server/       server wiring (ingest, storage, query, API from M3)
+  sketch/       mergeable latency quantile sketch (1% relative accuracy)
+  fingerprint/  log message templates and signatures
+  server/       server wiring, background jobs
+    store/      partitioned SQLite storage, batched writer
+    ingest/     OTLP -> rows, per-minute RED / edge / metric aggregation
+    query/      search syntax and the read-side engine
+    api/        REST API, sessions, live tail
+    auth/       tokens, users, sessions, first-run bootstrap
   agent/        agent wiring, self metrics, /stats
     collector/  host, docker, filetail
     hostinfo/   host identity (also from a container via /hostfs)
@@ -61,7 +68,8 @@ internal/
     spool/      on-disk buffer
     exporter/   OTLP/gRPC client
     receiver/   local OTLP endpoint
-test/bench/     agentbench (resource benchmark), otlpsink
+test/bench/     agentbench, serverbench (resource benchmarks), otlpsink
+demo/           instrumented demo shop (separate Go module)
 deploy/         Dockerfile, Caddyfile
 configs/        nex.example.yaml (kept in sync with defaults by a test)
 docs/           this documentation
@@ -79,3 +87,50 @@ Both programs serve:
 
 The `healthcheck` subcommand probes `/healthz` on loopback; container images
 use it as their `HEALTHCHECK` because the distroless base has no shell or curl.
+
+## Server internals
+
+### Storage layout
+
+```
+<data_dir>/meta.db                      resources, services, metric series, error
+                                        fingerprints, events, users, sessions, tokens
+<data_dir>/logs/logs-YYYYMMDD.db        log records + FTS5 full-text index
+<data_dir>/spans/spans-YYYYMMDD.db      spans + one summary row per trace
+<data_dir>/metrics/metrics-YYYYMMDD.db  raw metric points
+<data_dir>/rollup1m/rollup1m-YYYYMMDD.db  1-minute metric rollups, RED and edge totals
+<data_dir>/rollup1h/rollup1h-YYYYMM.db    1-hour rollups (built hourly from 1m)
+```
+
+Retention drops a whole file once its period is older than the configured
+retention. Rollup timestamps are unix seconds; raw points are unix
+milliseconds; logs and spans are unix nanoseconds.
+
+### Ingest path
+
+1. OTLP arrives over gRPC (`:4317`) or HTTP (`/v1/*`); the ingest token is
+   checked (verification cached for 30s).
+2. Each resource is hashed and mapped to a cached id in `meta.db`; metric
+   series likewise.
+3. Logs at warning or above are **fingerprinted**: ids, numbers, IPs, quoted
+   values and timestamps are masked, so repeats of one error share a signature.
+4. Spans feed the **aggregator**: SERVER/CONSUMER (and root) spans add to
+   per-minute RED totals with a latency sketch. A CLIENT span matched with the
+   SERVER span it caused becomes an **edge** between the two services; an
+   unmatched CLIENT span becomes an edge to its peer (`db.system`,
+   `peer.service`, `server.address`) after 30s. Metric points feed per-minute
+   rollups the same way.
+5. Rows go to the **writer**, the only goroutine that writes telemetry. It
+   coalesces batches for up to 200ms into one transaction per partition. If
+   its queue is full for 5s, the request gets `RESOURCE_EXHAUSTED` / 429 and
+   the agent backs off with its data safe in the disk spool.
+6. After commit, log rows go to live-tail subscribers. Aggregates are merged
+   into the 1-minute rollup files every 15s (adding to existing rows, so data
+   replayed late from an agent's spool is counted correctly).
+
+### Why compute rollups at ingest
+
+Building 1-minute rollups by scanning raw partitions would need a time index on
+every raw table and a full scan each minute. On a 1-vCPU box that is the
+largest avoidable cost, so totals are kept in memory and flushed instead. Hour
+rollups are built from the much smaller minute tables.

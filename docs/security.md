@@ -5,7 +5,7 @@
 | Port | Default bind | Notes |
 |---|---|---|
 | nex-server 8080 | all interfaces (compose publishes it) | Dashboard and API. Put it behind TLS (the compose `tls` profile or your own proxy) before exposing it to the internet. Set `NEX_HTTP_BIND=127.0.0.1` when a local proxy fronts it. |
-| nex-server 4317 | not published until M3 | OTLP/gRPC ingest. Requires an ingest token (M3). |
+| nex-server 4317 | all interfaces (compose publishes it) | OTLP/gRPC ingest; every request needs an ingest token. Plaintext unless the server has TLS certificates (`server.http.tls`, used for both HTTP and gRPC). Over the internet, configure TLS or restrict with `NEX_OTLP_BIND=127.0.0.1` / a firewall. |
 | nex-agent 4317/4318 | `127.0.0.1` | Local OTLP receiver. In compose it listens on the private compose network only. |
 | nex-agent 13133 | `127.0.0.1` | Health and stats. Never expose it publicly. |
 
@@ -34,10 +34,25 @@ hostname and machine ID from inside a container. The agent reads only
 (`statfs`) of mount points. Omit the mount and the agent reports its own
 container's view instead.
 
+## Tokens, users and sessions
+
+- API tokens are 32 random characters (`nexi_…` ingest, `nexr_…` read). Only
+  their SHA-256 hash is stored; the secret is shown once by `nexctl`.
+  Revocation takes effect within 30 seconds (verification cache).
+- Ingest tokens can only send telemetry and post events; they cannot read.
+- Users have bcrypt-hashed passwords (minimum 10 characters) and admin or
+  viewer roles. Logins are limited to 10 attempts per minute per IP.
+- Dashboard sessions are random secrets stored hashed, in an HttpOnly,
+  SameSite=Lax cookie that is `Secure` whenever the request arrived over HTTPS
+  (directly or via a proxy setting `X-Forwarded-Proto: https`).
+- The first-start admin password, if generated, appears once in the server
+  log. Change it with `nexctl user passwd --email admin@localhost`.
+
 ## Secrets
 
-- The agent's ingest token (`agent.server.token`) and the bootstrap admin
-  password are redacted from `config print` and never logged.
+- The agent's ingest token (`agent.server.token`) and a configured bootstrap
+  admin password are redacted from `config print` and never logged. (Only a
+  *generated* first-start password is printed, once, so you can log in.)
 - Prefer environment variables (from an uncommitted `.env`) over writing
   secrets into `nex.yaml`.
 - The agent sends the token as `authorization: Bearer …` gRPC metadata. Use
