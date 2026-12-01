@@ -23,12 +23,19 @@ services:
     ports:
       # Dashboard, API and OTLP/HTTP.
       - "${NEX_HTTP_BIND:-0.0.0.0}:${NEX_HTTP_PORT:-8080}:8080"
-      # OTLP/gRPC for agents on other hosts (enabled with ingestion in M3).
-      # - "${NEX_OTLP_GRPC_PORT:-4317}:4317"
+      # OTLP/gRPC from agents on other hosts (ingest token required). Plaintext
+      # unless the server has TLS certificates; see docs/security.md.
+      - "${NEX_OTLP_BIND:-0.0.0.0}:${NEX_OTLP_GRPC_PORT:-4317}:4317"
     environment:
       NEX_LOG_LEVEL: ${NEX_LOG_LEVEL:-info}
+      NEX_SERVER_AUTH_BOOTSTRAP_ADMIN_EMAIL: ${NEX_ADMIN_EMAIL:-admin@localhost}
+      # Empty: a random password is generated and printed once in the server log.
+      NEX_SERVER_AUTH_BOOTSTRAP_ADMIN_PASSWORD: ${NEX_ADMIN_PASSWORD:-}
+      # Provision an ingest token for the bundled agent below.
+      NEX_SERVER_AUTH_AGENT_TOKEN_FILE: /var/lib/nex-shared/agent-token
     volumes:
       - nex-data:/var/lib/nex
+      - nex-shared:/var/lib/nex-shared
 
   nex-agent:
     image: ghcr.io/xyz0kratos/nex-agent:${NEX_VERSION:-dev}
@@ -41,7 +48,9 @@ services:
       NEX_AGENT_SERVER_ENDPOINT: nex-server:4317
       # Plaintext is acceptable here: traffic never leaves the compose network.
       NEX_AGENT_SERVER_INSECURE: "true"
+      # Token provisioned by the server; NEX_AGENT_TOKEN overrides it.
       NEX_AGENT_SERVER_TOKEN: ${NEX_AGENT_TOKEN:-}
+      NEX_AGENT_SERVER_TOKEN_FILE: /var/lib/nex-shared/agent-token
       # Read host metrics from the host filesystem mounted below.
       NEX_AGENT_COLLECTORS_HOST_ROOT_PATH: /hostfs
       # Accept OTLP from other containers on this compose network (not published).
@@ -49,6 +58,7 @@ services:
       NEX_AGENT_RECEIVERS_OTLP_HTTP_LISTEN: 0.0.0.0:4318
     volumes:
       - nex-agent-data:/var/lib/nex-agent
+      - nex-shared:/var/lib/nex-shared:ro
       # Container discovery, stats, logs and events. Read-only at the file level,
       # but the Docker API is root-equivalent: see docs/security.md.
       - /var/run/docker.sock:/var/run/docker.sock:ro
@@ -76,5 +86,6 @@ services:
 
 volumes:
   nex-data:
+  nex-shared:
   nex-agent-data:
   caddy-data:

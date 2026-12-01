@@ -21,13 +21,15 @@ RUN --mount=type=cache,target=/go/pkg/mod \
         -X github.com/xyz0kRATOS/nex/internal/version.Commit=${COMMIT} \
         -X github.com/xyz0kRATOS/nex/internal/version.Date=${DATE}" \
       -o /out/ ./cmd/nex-server ./cmd/nex-agent ./cmd/nexctl \
- && mkdir -p /out/var/lib/nex /out/var/lib/nex-agent
+ && mkdir -p /out/var/lib/nex /out/var/lib/nex-shared /out/var/lib/nex-agent
 
 # --- nex-server: unprivileged, distroless ------------------------------------
 FROM gcr.io/distroless/static-debian12:nonroot AS server
 COPY --from=build /out/nex-server /out/nexctl /usr/local/bin/
 # Owned by the nonroot user so a fresh named volume inherits writable ownership.
 COPY --from=build --chown=65532:65532 /out/var/lib/nex /var/lib/nex
+# Shared with the bundled agent: holds the ingest token the server provisions.
+COPY --from=build --chown=65532:65532 /out/var/lib/nex-shared /var/lib/nex-shared
 USER nonroot:nonroot
 EXPOSE 8080 4317
 HEALTHCHECK --interval=15s --timeout=5s --start-period=10s --retries=3 \

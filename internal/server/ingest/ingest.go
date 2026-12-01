@@ -348,6 +348,10 @@ func (in *Ingester) ConsumeMetrics(ctx context.Context, req *colmetricspb.Export
 		if err != nil {
 			return err
 		}
+		// Host-level metrics (no service.name) belong to a host, not a service.
+		if r.service == UnknownService {
+			r.service = ""
+		}
 		var newest int64
 		for _, sm := range rm.ScopeMetrics {
 			for _, m := range sm.Metrics {

@@ -19,6 +19,7 @@ import (
 	"github.com/shirou/gopsutil/v4/process"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/keepalive"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
@@ -111,14 +112,25 @@ func Run(ctx context.Context, l config.Loaded, log *slog.Logger) error {
 		<-writerDone
 		return fmt.Errorf("otlp grpc listen: %w", err)
 	}
-	gs := grpc.NewServer(
+	gopts := []grpc.ServerOption{
 		grpc.MaxRecvMsgSize(MaxOTLPBody),
 		grpc.UnaryInterceptor(ingestAuthInterceptor(au)),
 		grpc.KeepaliveEnforcementPolicy(keepalive.EnforcementPolicy{MinTime: 20 * time.Second, PermitWithoutStream: true}),
-	)
+	}
+	if tlsCfg := cfg.HTTP.TLS; tlsCfg.Enabled() {
+		// OTLP/gRPC uses the same certificate as the HTTP listener.
+		creds, err := credentials.NewServerTLSFromFile(tlsCfg.CertFile, tlsCfg.KeyFile)
+		if err != nil {
+			stopWriter()
+			<-writerDone
+			return fmt.Errorf("otlp grpc tls: %w", err)
+		}
+		gopts = append(gopts, grpc.Creds(creds))
+	}
+	gs := grpc.NewServer(gopts...)
 	otlprecv.RegisterGRPC(gs, in)
 	wg.Go(func() {
-		log.Info("otlp grpc listening", "addr", gln.Addr().String())
+		log.Info("otlp grpc listening", "addr", gln.Addr().String(), "tls", cfg.HTTP.TLS.Enabled())
 		if err := gs.Serve(gln); err != nil && !errors.Is(err, grpc.ErrServerStopped) {
 			log.Error("otlp grpc server", "err", err)
 			stop()
