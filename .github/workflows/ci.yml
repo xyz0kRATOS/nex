@@ -16,8 +16,8 @@ jobs:
   lint:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
         with:
           go-version: "1.26.x"
       - uses: golangci/golangci-lint-action@v8
@@ -31,8 +31,8 @@ jobs:
         os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
         with:
           go-version: "1.26.x"
       - name: Test (race + coverage, real Docker)
@@ -42,7 +42,18 @@ jobs:
         run: go test -race -coverprofile=coverage.out ./... && go tool cover -func=coverage.out | tail -1
       - name: Test
         if: runner.os == 'Windows'
-        run: go test ./...
+        shell: bash
+        run: |
+          set -o pipefail
+          go test -count=1 ./... 2>&1 | tee test.log
+      - name: Report failing tests as annotations
+        if: failure()
+        shell: bash
+        run: |
+          # Annotations are visible without signing in, unlike step logs.
+          grep -E -- '--- FAIL|_test\.go:[0-9]+:|^panic:|^FAIL' test.log | head -40 | while IFS= read -r line; do
+            echo "::error::${line}"
+          done
 
   demo:
     runs-on: ubuntu-latest
@@ -50,8 +61,8 @@ jobs:
       run:
         working-directory: demo
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
         with:
           go-version: "1.26.x"
       - run: go vet ./... && go build ./...
@@ -62,8 +73,8 @@ jobs:
       matrix:
         target: [linux/amd64, linux/arm64, windows/amd64]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
         with:
           go-version: "1.26.x"
       - name: Cross-compile
@@ -81,7 +92,7 @@ jobs:
       matrix:
         target: [server, agent]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: docker/setup-qemu-action@v3
       - uses: docker/setup-buildx-action@v3
       - uses: docker/build-push-action@v6
@@ -97,7 +108,7 @@ jobs:
   compose-smoke:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Start stack and wait for healthchecks
         run: docker compose up -d --build --wait --wait-timeout 180
       - name: Probe endpoints
