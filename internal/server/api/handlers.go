@@ -128,6 +128,7 @@ func (a *API) traces(w http.ResponseWriter, r *http.Request) {
 	out, err := a.Engine.Traces(r.Context(), query.TraceSearch{
 		Service: q.Get("service"), RootService: q.Get("root_service"), Name: q.Get("name"),
 		MinDuration: minDur, ErrorsOnly: q.Get("errors") == "true", From: from, To: to, Limit: intParam(r, "limit", 50),
+		SortByDuration: q.Get("sort") == "duration",
 	})
 	if err != nil {
 		a.internal(w, err)
@@ -161,7 +162,49 @@ func (a *API) trace(w http.ResponseWriter, r *http.Request) {
 		a.internal(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"trace_id": r.PathValue("id"), "spans": spans, "logs": logs.Logs})
+	writeJSON(w, http.StatusOK, map[string]any{
+		"trace_id": r.PathValue("id"), "spans": spans, "logs": logs.Logs, "analysis": query.Analyze(spans),
+	})
+}
+
+// GET /api/v1/edges/red?parent&child&from&to&step
+func (a *API) edgeRED(w http.ResponseWriter, r *http.Request) {
+	from, to, err := timeRange(r)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	step, err := durParam(r, "step")
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "step: "+err.Error())
+		return
+	}
+	parent, child := r.URL.Query().Get("parent"), r.URL.Query().Get("child")
+	if parent == "" || child == "" {
+		writeErr(w, http.StatusBadRequest, "parent and child are required")
+		return
+	}
+	pts, err := a.Engine.EdgeRED(r.Context(), parent, child, from, to, step)
+	if err != nil {
+		a.internal(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"parent": parent, "child": child, "points": pts})
+}
+
+// GET /api/v1/services/{name}/error-origins?from&to&traces
+func (a *API) errorOrigins(w http.ResponseWriter, r *http.Request) {
+	from, to, err := timeRange(r)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	res, err := a.Engine.ErrorOrigins(r.Context(), r.PathValue("name"), from, to, intParam(r, "traces", 100))
+	if err != nil {
+		a.internal(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
 }
 
 // GET /api/v1/metrics?service

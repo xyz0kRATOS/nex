@@ -331,6 +331,8 @@ type TraceSearch struct {
 	ErrorsOnly  bool
 	From, To    time.Time
 	Limit       int
+	// SortByDuration returns the slowest traces first instead of the newest.
+	SortByDuration bool
 }
 
 // TraceSummary is one trace in a search result.
@@ -352,8 +354,13 @@ func (e *Engine) Traces(ctx context.Context, q TraceSearch) ([]TraceSummary, err
 	}
 	merged := map[string]*TraceSummary{}
 	var order []string
+	orderBy := "t.start DESC"
+	if q.SortByDuration {
+		orderBy = "(t.end - t.start) DESC"
+	}
 	for _, k := range e.s.Spans.Keys(q.From, q.To) {
-		if len(order) >= limit {
+		// Newest-first can stop early; slowest-first needs every partition's top N.
+		if len(order) >= limit && !q.SortByDuration {
 			break
 		}
 		where := []string{"t.start >= ?", "t.start < ?"}
@@ -380,7 +387,7 @@ func (e *Engine) Traces(ctx context.Context, q TraceSearch) ([]TraceSummary, err
 		args = append(args, limit)
 		err := withPartition(ctx, e.s.Spans, k, func(db *sql.DB) error {
 			rs, err := db.QueryContext(ctx, `SELECT t.trace_id, t.start, t.end, t.root_service, t.root_name, t.spans, t.errors
-				FROM traces t WHERE `+strings.Join(where, " AND ")+` ORDER BY t.start DESC LIMIT ?`, args...)
+				FROM traces t WHERE `+strings.Join(where, " AND ")+` ORDER BY `+orderBy+` LIMIT ?`, args...)
 			if err != nil {
 				return err
 			}
@@ -409,10 +416,13 @@ func (e *Engine) Traces(ctx context.Context, q TraceSearch) ([]TraceSummary, err
 		}
 	}
 	out := make([]TraceSummary, 0, len(order))
-	for _, k := range order[:min(len(order), limit)] {
+	for _, k := range order {
 		out = append(out, *merged[k])
 	}
-	return out, nil
+	if q.SortByDuration {
+		sort.Slice(out, func(i, j int) bool { return out[i].DurationMs > out[j].DurationMs })
+	}
+	return out[:min(len(out), limit)], nil
 }
 
 // Span is one span of a trace.
@@ -518,7 +528,9 @@ func (e *Engine) Events(ctx context.Context, from, to time.Time, service string,
 	if limit <= 0 || limit > 1000 {
 		limit = 200
 	}
-	where, args := "ts >= ? AND ts < ?", []any{from.UnixNano(), to.UnixNano()}
+	// Inclusive upper bound: an event posted "now" must show up in a query
+	// ending "now", even when the clock hasn't ticked in between (Windows).
+	where, args := "ts >= ? AND ts <= ?", []any{from.UnixNano(), to.UnixNano()}
 	if service != "" {
 		where += " AND service = ?"
 		args = append(args, service)

@@ -281,6 +281,39 @@ func TestServerEndToEnd(t *testing.T) {
 	if code := ts.get(t, "/api/v1/traces/"+hex.EncodeToString(traceID), &tr); code != http.StatusOK || len(tr.Spans) != 3 || len(tr.Logs) != 1 {
 		t.Errorf("trace: code=%d spans=%d logs=%d", code, len(tr.Spans), len(tr.Logs))
 	}
+	var withAnalysis struct {
+		Analysis struct {
+			ErrorOrigins []string `json:"error_origins"`
+			CriticalPath []struct {
+				SpanID string `json:"span_id"`
+			} `json:"critical_path"`
+			DurationMs float64 `json:"duration_ms"`
+		}
+	}
+	ts.get(t, "/api/v1/traces/"+hex.EncodeToString(traceID), &withAnalysis)
+	// payments' server span failed and has no failing children: that's where the error started.
+	if o := withAnalysis.Analysis.ErrorOrigins; len(o) != 1 || o[0] != hex.EncodeToString(sid(3)) {
+		t.Errorf("error origins = %v", o)
+	}
+	if len(withAnalysis.Analysis.CriticalPath) == 0 || withAnalysis.Analysis.DurationMs != 300 {
+		t.Errorf("analysis = %+v", withAnalysis.Analysis)
+	}
+	var origins struct {
+		SampledTraces int `json:"sampled_traces"`
+		Origins       []struct {
+			Service, Operation string
+			Downstream         bool
+			Traces             int
+		}
+	}
+	waitFor(t, "error origins", func() bool {
+		ts.get(t, "/api/v1/services/checkout/error-origins?from=now-1h", &origins)
+		return origins.SampledTraces == 1
+	})
+	if len(origins.Origins) != 1 || origins.Origins[0].Service != "payments" || !origins.Origins[0].Downstream {
+		t.Errorf("checkout's failures should be attributed downstream to payments: %+v", origins)
+	}
+
 	var traces struct {
 		Traces []struct {
 			RootService string `json:"root_service"`
@@ -300,6 +333,21 @@ func TestServerEndToEnd(t *testing.T) {
 		ts.get(t, "/api/v1/edges?from=now-1h", &edges)
 		return len(edges.Edges) == 1 && edges.Edges[0].Parent == "checkout" && edges.Edges[0].Child == "payments"
 	})
+	var edgeRED struct {
+		Points []struct{ Calls, Errors int }
+	}
+	ts.get(t, "/api/v1/edges/red?parent=checkout&child=payments&from=now-1h", &edgeRED)
+	if len(edgeRED.Points) != 1 || edgeRED.Points[0].Calls != 1 || edgeRED.Points[0].Errors != 1 {
+		t.Errorf("edge RED = %+v", edgeRED)
+	}
+	if code := ts.get(t, "/api/v1/edges/red?parent=checkout", nil); code != http.StatusBadRequest {
+		t.Errorf("edge RED without child: %d", code)
+	}
+	ts.get(t, "/api/v1/traces?from=now-1h&sort=duration", &traces)
+	if len(traces.Traces) != 1 {
+		t.Errorf("slowest-first search = %+v", traces.Traces)
+	}
+
 	var m struct {
 		Resolution string
 		Series     []struct {
