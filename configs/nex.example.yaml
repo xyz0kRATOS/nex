@@ -40,6 +40,19 @@ server:
     # If set, the server creates an ingest token for a co-located agent on
     # first start and writes it here (used by the bundled compose agent).
     agent_token_file: ""
+  incidents:
+    # Detect anomalies (error rate, latency, traffic drops, log error bursts,
+    # new error signatures, saturation, crashes) and group them into incidents.
+    enabled: true
+    sensitivity: medium # low, medium or high
+    # Per-service overrides, for example:
+    #   payments:
+    #     sensitivity: high
+    #     error_rate: 0.02 # always anomalous at 2% errors
+    #     p95: 800ms # always anomalous above this p95
+    #   batch-worker:
+    #     disabled: true
+    services: {}
 
 agent:
   server:

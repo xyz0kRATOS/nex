@@ -54,6 +54,21 @@ func (c *Config) ValidateServer() error {
 	if r.Metrics1m < r.MetricsRaw || r.Metrics1h < r.Metrics1m {
 		errs = append(errs, errors.New("server.retention: expected metrics_raw <= metrics_1m <= metrics_1h"))
 	}
+	presets := map[string]bool{"low": true, "medium": true, "high": true}
+	if !presets[s.Incidents.Sensitivity] {
+		errs = append(errs, fmt.Errorf("server.incidents.sensitivity: must be low, medium or high (got %q)", s.Incidents.Sensitivity))
+	}
+	for name, o := range s.Incidents.Services {
+		if o.Sensitivity != "" && !presets[o.Sensitivity] {
+			errs = append(errs, fmt.Errorf("server.incidents.services.%s.sensitivity: must be low, medium or high (got %q)", name, o.Sensitivity))
+		}
+		if o.ErrorRate < 0 || o.ErrorRate > 1 {
+			errs = append(errs, fmt.Errorf("server.incidents.services.%s.error_rate: must be between 0 and 1", name))
+		}
+		if o.P95 < 0 {
+			errs = append(errs, fmt.Errorf("server.incidents.services.%s.p95: must not be negative", name))
+		}
+	}
 	if s.Auth.SessionTTL.Std() < 5*time.Minute {
 		errs = append(errs, errors.New("server.auth.session_ttl: must be at least 5m"))
 	}

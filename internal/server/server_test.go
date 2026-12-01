@@ -400,6 +400,21 @@ func TestServerEndToEnd(t *testing.T) {
 		t.Errorf("events = %+v", evs.Events)
 	}
 
+	// --- incidents (detection needs hours of history; here only the API shape)
+	var incs struct {
+		Incidents []any `json:"incidents"`
+		Open      int   `json:"open"`
+	}
+	if code := ts.get(t, "/api/v1/incidents?status=open", &incs); code != http.StatusOK || incs.Incidents == nil {
+		t.Errorf("incidents: %d %+v", code, incs)
+	}
+	if code := ts.get(t, "/api/v1/incidents?status=bogus", nil); code != http.StatusBadRequest {
+		t.Errorf("bad status filter: %d", code)
+	}
+	if code := ts.get(t, "/api/v1/incidents/12345", nil); code != http.StatusNotFound {
+		t.Errorf("unknown incident: %d", code)
+	}
+
 	// --- live tail
 	tailReq, _ := http.NewRequest(http.MethodGet, ts.base+"/api/v1/logs/tail?q="+url.QueryEscape("service:frontend"), nil)
 	tailCtx, cancelTail := context.WithTimeout(ctx, 10*time.Second)

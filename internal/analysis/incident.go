@@ -260,13 +260,14 @@ func AnalyzeIncident(in IncidentInput) IncidentAnalysis {
 	}
 
 	// 4. Recent changes.
-	for _, ev := range in.Events {
+	deployed := map[string]bool{}
+	for _, ev := range in.Events { // newest deploy wins if events are newest first
 		c := cands[ev.Service]
-		if c == nil || !c.signals {
+		if c == nil || !c.signals || deployed[c.Name] {
 			continue
 		}
-		switch {
-		case ev.Kind == "deploy" && ev.TS <= c.first+60 && ev.TS >= c.first-30*60:
+		if ev.Kind == "deploy" && ev.TS <= c.first+60 && ev.TS >= c.first-30*60 {
+			deployed[c.Name] = true
 			c.Score += 3
 			c.Reasons = append(c.Reasons, fmt.Sprintf("it was deployed (%s) %s before its first anomaly", ev.Title, dur(max(0, c.first-ev.TS))))
 		}
@@ -330,6 +331,17 @@ func AnalyzeIncident(in IncidentInput) IncidentAnalysis {
 			c.Score += 3
 			c.Reasons = append(c.Reasons, bad)
 		}
+	}
+
+	// No rule fired: fall back to where the anomalies first appeared.
+	scored := false
+	for _, c := range cands {
+		scored = scored || c.Score > 0
+	}
+	if !scored && len(withSignals) > 0 {
+		c := withSignals[0]
+		c.Score = 0.5
+		c.Reasons = append(c.Reasons, "it is where the anomalies appeared, and no other evidence points elsewhere")
 	}
 
 	// Rank.
@@ -568,6 +580,14 @@ var kindTitle = map[string]string{
 	"oom_kill":          "%s ran out of memory",
 }
 
+// SignalTitle names an anomaly, e.g. "Errors rose in payments".
+func SignalTitle(kind, service string) string {
+	if f, ok := kindTitle[kind]; ok {
+		return fmt.Sprintf(f, service)
+	}
+	return service + ": " + kind
+}
+
 func timeline(in IncidentInput, cands map[string]*cand) []TimelineEntry {
 	w := window(in)
 	out := []TimelineEntry{}
@@ -598,10 +618,7 @@ func timeline(in IncidentInput, cands map[string]*cand) []TimelineEntry {
 		templates[g.Service+"/"+g.Fingerprint] = g.Template
 	}
 	for _, s := range in.Signals {
-		title := fmt.Sprintf(kindTitle[s.Kind], s.Service)
-		if title == "" || strings.Contains(title, "%!") {
-			title = s.Service + ": " + s.Kind
-		}
+		title := SignalTitle(s.Kind, s.Service)
 		e := TimelineEntry{TS: s.Start, Kind: "anomaly", Service: s.Service, Title: title, Detail: s.Detail}
 		logs := Link{Type: "logs", Label: "warnings and errors", Params: with(w, "q", "service:"+s.Service+" level:>=warn")}
 		switch s.Kind {
@@ -645,9 +662,11 @@ func timeline(in IncidentInput, cands map[string]*cand) []TimelineEntry {
 		if c := cands[e.Child]; c != nil && c.signals {
 			ts = symptomStart(in, c)
 		}
-		out = append(out, TimelineEntry{TS: ts, Kind: "dependency", Service: e.Parent,
+		out = append(out, TimelineEntry{
+			TS: ts, Kind: "dependency", Service: e.Parent,
 			Title: fmt.Sprintf("%s → %s calls degraded", e.Parent, e.Child), Detail: detail,
-			Evidence: []Link{{Type: "edge", Label: e.Parent + " → " + e.Child, Params: with(w, "parent", e.Parent, "child", e.Child)}}})
+			Evidence: []Link{{Type: "edge", Label: e.Parent + " → " + e.Child, Params: with(w, "parent", e.Parent, "child", e.Child)}},
+		})
 	}
 	if in.Resolved {
 		out = append(out, TimelineEntry{TS: in.End, Kind: "recovery", Title: "Recovered", Detail: "no anomalies for 5 minutes"})

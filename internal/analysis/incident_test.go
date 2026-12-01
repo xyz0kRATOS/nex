@@ -130,8 +130,11 @@ func TestNewErrorUsesTemplateAndLowConfidence(t *testing.T) {
 		ErrorGroups: []ErrorGroup{{Service: "api", Fingerprint: "77", Template: "cache miss for key <*>"}},
 	}
 	a := AnalyzeIncident(in)
-	if a.RootCause != nil {
-		t.Fatalf("no rule gives points here, so there should be no root cause: %+v", a.RootCause)
+	if a.RootCause == nil || a.RootCause.Name != "api" || a.RootCause.Confidence != "low" {
+		t.Fatalf("with no evidence the affected service is a low-confidence cause: %+v", a.RootCause)
+	}
+	if a.RootCause.Summary != "api started failing." {
+		t.Errorf("summary = %q", a.RootCause.Summary)
 	}
 	if len(a.Timeline) != 1 || !strings.HasPrefix(a.Timeline[0].Detail, "cache miss for key") || a.Timeline[0].Evidence[0].Params["q"] != "service:api fp:77" {
 		t.Fatalf("timeline = %+v", a.Timeline)

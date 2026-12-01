@@ -40,6 +40,26 @@ type ServerConfig struct {
 	DataDir   string          `yaml:"data_dir"`
 	Retention RetentionConfig `yaml:"retention"`
 	Auth      AuthConfig      `yaml:"auth"`
+	Incidents IncidentsConfig `yaml:"incidents"`
+}
+
+// IncidentsConfig controls anomaly detection and incident creation.
+type IncidentsConfig struct {
+	Enabled bool `yaml:"enabled"`
+	// Sensitivity preset: low, medium or high.
+	Sensitivity string `yaml:"sensitivity"`
+	// Per-service overrides, keyed by service name.
+	Services map[string]ServiceDetection `yaml:"services"`
+}
+
+// ServiceDetection overrides detection for one service.
+type ServiceDetection struct {
+	Disabled    bool   `yaml:"disabled"`
+	Sensitivity string `yaml:"sensitivity"` // preset name; empty = global
+	// ErrorRate (0..1) that is always anomalous; 0 = from the preset.
+	ErrorRate float64 `yaml:"error_rate"`
+	// P95 latency that is always anomalous; 0 = only relative to the baseline.
+	P95 Duration `yaml:"p95"`
 }
 
 // HTTPConfig serves the UI, the REST API and OTLP/HTTP.
@@ -164,6 +184,7 @@ func Default() Config {
 				BootstrapAdminEmail: "admin@localhost",
 				SessionTTL:          Duration(7 * day),
 			},
+			Incidents: IncidentsConfig{Enabled: true, Sensitivity: "medium", Services: map[string]ServiceDetection{}},
 		},
 		Agent: AgentConfig{
 			Server:       AgentServer{Endpoint: "localhost:4317"},

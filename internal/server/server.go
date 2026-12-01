@@ -31,6 +31,7 @@ import (
 	"github.com/xyz0kRATOS/nex/internal/otlprecv"
 	"github.com/xyz0kRATOS/nex/internal/server/api"
 	"github.com/xyz0kRATOS/nex/internal/server/auth"
+	"github.com/xyz0kRATOS/nex/internal/server/incidents"
 	"github.com/xyz0kRATOS/nex/internal/server/ingest"
 	"github.com/xyz0kRATOS/nex/internal/server/query"
 	"github.com/xyz0kRATOS/nex/internal/server/store"
@@ -105,6 +106,12 @@ func Run(ctx context.Context, l config.Loaded, log *slog.Logger) error {
 	var wg sync.WaitGroup
 	wg.Go(func() { jb.run(runCtx) })
 
+	engine := query.NewEngine(st)
+	incMgr := incidents.NewManager(st, engine, cfg.Incidents, nil, log.With("component", "incidents"))
+	if cfg.Incidents.Enabled {
+		wg.Go(func() { incMgr.Run(runCtx) })
+	}
+
 	// --- OTLP/gRPC
 	lc := net.ListenConfig{}
 	gln, err := lc.Listen(ctx, "tcp", cfg.OTLP.GRPCListen)
@@ -148,7 +155,7 @@ func Run(ctx context.Context, l config.Loaded, log *slog.Logger) error {
 	otlprecv.RegisterHTTP(otlpMux, in, MaxOTLPBody)
 	mux.Handle("/v1/", ingestAuthHTTP(au, otlpMux))
 	(&api.API{
-		Engine: query.NewEngine(st), Auth: au, Store: st, Writer: w, Tail: hub,
+		Engine: engine, Auth: au, Store: st, Writer: w, Tail: hub, Incidents: incMgr.Repo(),
 		Retention: cfg.Retention, SessionTTL: cfg.Auth.SessionTTL.Std(), Status: statusFn,
 		Log: log.With("component", "api"),
 	}).Register(mux)

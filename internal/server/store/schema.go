@@ -4,7 +4,8 @@ package store
 // a released step; add a new one. Each file records its version in
 // PRAGMA user_version.
 
-var metaSchema = []string{`
+var metaSchema = []string{
+	`
 CREATE TABLE resources (
 	id             INTEGER PRIMARY KEY,
 	fp             INTEGER NOT NULL UNIQUE,
@@ -94,7 +95,25 @@ CREATE TABLE api_tokens (
 CREATE TABLE kv (
 	key   TEXT PRIMARY KEY,
 	value TEXT NOT NULL
-) WITHOUT ROWID`}
+) WITHOUT ROWID`,
+	// 2: incidents (M7). services/signals/analysis are JSON documents.
+	`CREATE TABLE incidents (
+	id            INTEGER PRIMARY KEY,
+	status        TEXT NOT NULL,
+	severity      TEXT NOT NULL,
+	title         TEXT NOT NULL,
+	started_at    INTEGER NOT NULL,
+	detected_at   INTEGER NOT NULL,
+	last_activity INTEGER NOT NULL,
+	resolved_at   INTEGER NOT NULL DEFAULT 0,
+	services      TEXT NOT NULL,
+	signals       TEXT NOT NULL,
+	analysis      TEXT NOT NULL,
+	updated_at    INTEGER NOT NULL
+);
+CREATE INDEX incidents_started ON incidents(started_at);
+CREATE INDEX incidents_status ON incidents(status)`,
+}
 
 var logsSchema = []string{
 	`

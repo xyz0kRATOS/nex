@@ -18,6 +18,7 @@ import (
 
 	"github.com/xyz0kRATOS/nex/internal/config"
 	"github.com/xyz0kRATOS/nex/internal/server/auth"
+	"github.com/xyz0kRATOS/nex/internal/server/incidents"
 	"github.com/xyz0kRATOS/nex/internal/server/query"
 	"github.com/xyz0kRATOS/nex/internal/server/store"
 )
@@ -35,6 +36,7 @@ type API struct {
 	Store      *store.Store
 	Writer     *store.Writer
 	Tail       *Hub
+	Incidents  *incidents.Repo
 	Retention  config.RetentionConfig
 	SessionTTL time.Duration
 	Status     Status
@@ -66,6 +68,8 @@ func (a *API) Register(mux *http.ServeMux) {
 	mux.Handle("GET /api/v1/metrics", read(http.HandlerFunc(a.metricNames)))
 	mux.Handle("GET /api/v1/metrics/query", read(http.HandlerFunc(a.metricQuery)))
 	mux.Handle("GET /api/v1/events", read(http.HandlerFunc(a.events)))
+	mux.Handle("GET /api/v1/incidents", read(http.HandlerFunc(a.incidents)))
+	mux.Handle("GET /api/v1/incidents/{id}", read(http.HandlerFunc(a.incident)))
 	mux.Handle("POST /api/v1/events", a.requireIngestOrAdmin(http.HandlerFunc(a.postEvent)))
 }
 
