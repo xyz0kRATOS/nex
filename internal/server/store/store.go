@@ -144,7 +144,7 @@ func (c *idCache) get(ctx context.Context, hash int64, now int64, insert func(*s
 		col = "hash"
 	}
 	var id int64
-	err := c.db.QueryRowContext(ctx, "SELECT id FROM "+c.table+" WHERE "+col+" = ?", hash).Scan(&id) //nolint:gosec // table/column are constants
+	err := c.db.QueryRowContext(ctx, "SELECT id FROM "+c.table+" WHERE "+col+" = ?", hash).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
 		tx, terr := c.db.BeginTx(ctx, nil)
 		if terr != nil {
@@ -154,7 +154,7 @@ func (c *idCache) get(ctx context.Context, hash int64, now int64, insert func(*s
 			_ = tx.Rollback()
 			return 0, terr
 		}
-		if terr = tx.QueryRowContext(ctx, "SELECT id FROM "+c.table+" WHERE "+col+" = ?", hash).Scan(&id); terr != nil { //nolint:gosec // constants
+		if terr = tx.QueryRowContext(ctx, "SELECT id FROM "+c.table+" WHERE "+col+" = ?", hash).Scan(&id); terr != nil {
 			_ = tx.Rollback()
 			return 0, terr
 		}

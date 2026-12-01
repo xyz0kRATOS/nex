@@ -179,6 +179,7 @@ CREATE TABLE metric_rollup (
 	last      REAL NOT NULL,
 	PRIMARY KEY (series_id, ts)
 ) WITHOUT ROWID;
+CREATE INDEX metric_rollup_ts ON metric_rollup(ts);
 CREATE TABLE service_red (
 	ts        INTEGER NOT NULL,
 	service   TEXT NOT NULL,
