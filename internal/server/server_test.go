@@ -340,23 +340,23 @@ func TestServerEndToEnd(t *testing.T) {
 			Components      []struct{ Name string }
 		}
 	}
-	ts.get(t, "/api/v1/health", &health)
-	byName := map[string]float64{}
 	statusOf := map[string]string{}
-	for _, h := range health.Services {
-		byName[h.Service], statusOf[h.Service] = h.Score, h.Status
-	}
-	// checkout failed its only request and calls a failing service: critical.
-	// payments' only request failed too, but it also has latency and the 90%
-	// CPU sample sent above, which make it degraded rather than critical.
-	// frontend sent only logs: no basis for a score.
-	if statusOf["checkout"] != "critical" || statusOf["payments"] != "degraded" || statusOf["frontend"] != "unknown" {
-		t.Errorf("health = %+v", health.Services)
-	}
-	for _, h := range health.Services {
-		if h.Service == "payments" && len(h.Components) != 3 {
-			t.Errorf("payments components = %+v (errors, latency, saturation)", h.Components)
+	components := map[string]int{}
+	// Metrics may reach the 1-minute rollups one aggregate flush after the
+	// request stats, so wait until payments has all three components.
+	waitFor(t, "health with all components", func() bool {
+		ts.get(t, "/api/v1/health", &health)
+		for _, h := range health.Services {
+			statusOf[h.Service], components[h.Service] = h.Status, len(h.Components)
 		}
+		return components["payments"] == 3
+	})
+	// checkout failed its only request and calls a failing service. payments
+	// failed too; its exact score depends on whether the 40% and 90% CPU
+	// samples land in the same minute bucket, but it is never healthy.
+	// frontend sent only logs: no basis for a score.
+	if statusOf["checkout"] != "critical" || statusOf["payments"] == "healthy" || statusOf["frontend"] != "unknown" {
+		t.Errorf("health = %+v", health.Services)
 	}
 
 	var edgeRED struct {
