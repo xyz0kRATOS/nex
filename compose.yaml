@@ -42,8 +42,18 @@ services:
       # Plaintext is acceptable here: traffic never leaves the compose network.
       NEX_AGENT_SERVER_INSECURE: "true"
       NEX_AGENT_SERVER_TOKEN: ${NEX_AGENT_TOKEN:-}
+      # Read host metrics from the host filesystem mounted below.
+      NEX_AGENT_COLLECTORS_HOST_ROOT_PATH: /hostfs
+      # Accept OTLP from other containers on this compose network (not published).
+      NEX_AGENT_RECEIVERS_OTLP_GRPC_LISTEN: 0.0.0.0:4317
+      NEX_AGENT_RECEIVERS_OTLP_HTTP_LISTEN: 0.0.0.0:4318
     volumes:
       - nex-agent-data:/var/lib/nex-agent
+      # Container discovery, stats, logs and events. Read-only at the file level,
+      # but the Docker API is root-equivalent: see docs/security.md.
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      # (no rslave propagation: Docker Desktop rejects it; new mounts appear after an agent restart)
+      - /:/hostfs:ro
     depends_on:
       nex-server:
         condition: service_healthy

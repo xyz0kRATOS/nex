@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/shirou/gopsutil/v4/common"
 	"github.com/shirou/gopsutil/v4/cpu"
 	"github.com/shirou/gopsutil/v4/disk"
 	"github.com/shirou/gopsutil/v4/host"
@@ -184,7 +185,7 @@ func (c *Collector) Collect(ctx context.Context) []*metricspb.Metric {
 	}
 
 	// Network
-	if ifs, err := net.IOCountersWithContext(ctx, true); err != nil {
+	if ifs, err := c.netCounters(ctx); err != nil {
 		skip("network", err)
 	} else {
 		var bytes, errs, drops []otlpx.Point
@@ -209,6 +210,18 @@ func (c *Collector) Collect(ctx context.Context) []*metricspb.Metric {
 		add(otlpx.Gauge("system.uptime", "s", now, otlpx.F(float64(up))))
 	}
 	return out
+}
+
+// netCounters reads per-interface counters. In a container, /proc/net is the
+// container's own network namespace, so read the host's via PID 1 instead.
+func (c *Collector) netCounters(ctx context.Context) ([]net.IOCountersStat, error) {
+	if c.cfg.RootPath != "" && runtime.GOOS == "linux" {
+		// gopsutil reads <HOST_PROC>/net/dev, so aim HOST_PROC at /proc/1.
+		ctx = context.WithValue(ctx, common.EnvKey, common.EnvMap{
+			common.HostProcEnvKey: filepath.Join(c.cfg.RootPath, "proc", "1"),
+		})
+	}
+	return net.IOCountersWithContext(ctx, true)
 }
 
 // cpuUtilization returns per-state CPU utilization (0..1) between two samples.

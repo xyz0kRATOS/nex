@@ -42,19 +42,19 @@ type Info struct {
 	Arch string
 }
 
-// Detect reads the host identity. With rootPath set (agent in a container),
-// the hostname and machine id come from the mounted host /etc rather than the
-// container's own.
+// Detect reads the host identity. $NEX_HOSTNAME overrides the name. With
+// rootPath set (agent in a container), the hostname and machine id come from
+// the mounted host /etc rather than the container's own.
 func Detect(ctx context.Context, rootPath string) Info {
-	info := Info{OS: runtime.GOOS, Arch: runtime.GOARCH}
+	info := Info{OS: runtime.GOOS, Arch: runtime.GOARCH, Name: os.Getenv("NEX_HOSTNAME")}
 	if rootPath != "" {
-		info.Name = readTrim(filepath.Join(rootPath, "etc", "hostname"))
+		if info.Name == "" {
+			info.Name = readTrim(filepath.Join(rootPath, "etc", "hostname"))
+		}
 		info.ID = readTrim(filepath.Join(rootPath, "etc", "machine-id"))
 	}
 	if info.Name == "" {
-		if v := os.Getenv("NEX_HOSTNAME"); v != "" {
-			info.Name = v
-		} else if h, err := os.Hostname(); err == nil {
+		if h, err := os.Hostname(); err == nil {
 			info.Name = h
 		}
 	}

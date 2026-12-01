@@ -43,6 +43,9 @@ const (
 	Traces  Signal = 3
 )
 
+// LogValue makes slog print the name instead of the number.
+func (s Signal) LogValue() slog.Value { return slog.StringValue(s.String()) }
+
 func (s Signal) String() string {
 	switch s {
 	case Logs:

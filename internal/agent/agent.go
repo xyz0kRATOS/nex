@@ -1,46 +1,191 @@
-// Package agent wires up nex-agent. M1 provides the process skeleton and the
-// loopback health endpoint; collectors and shipping arrive in M2.
+// Package agent wires up nex-agent: collectors and the local OTLP receiver
+// feed the pipeline, which batches, buffers to disk and ships to nex-server.
 package agent
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
+	"path/filepath"
+	"sort"
+	"sync"
 	"time"
 
+	commonpb "go.opentelemetry.io/proto/otlp/common/v1"
+
+	"github.com/xyz0kRATOS/nex/internal/agent/collector/docker"
+	"github.com/xyz0kRATOS/nex/internal/agent/collector/filetail"
+	"github.com/xyz0kRATOS/nex/internal/agent/collector/host"
+	"github.com/xyz0kRATOS/nex/internal/agent/exporter"
+	"github.com/xyz0kRATOS/nex/internal/agent/hostinfo"
+	"github.com/xyz0kRATOS/nex/internal/agent/pipeline"
+	"github.com/xyz0kRATOS/nex/internal/agent/receiver"
+	"github.com/xyz0kRATOS/nex/internal/agent/spool"
 	"github.com/xyz0kRATOS/nex/internal/cli"
 	"github.com/xyz0kRATOS/nex/internal/config"
 	"github.com/xyz0kRATOS/nex/internal/health"
+	"github.com/xyz0kRATOS/nex/internal/otlpx"
+	"github.com/xyz0kRATOS/nex/internal/version"
 )
 
 // App is the nex-agent command definition.
 var App = cli.App{
-	Name:     "nex-agent",
-	Summary:  "nex telemetry agent",
-	Validate: (*config.Config).ValidateAgent,
+	Name:        "nex-agent",
+	Summary:     "nex telemetry agent",
+	ServiceName: "nex-agent",
+	Validate:    (*config.Config).ValidateAgent,
 	HealthURL: func(c *config.Config) string {
 		return cli.LocalURL(c.Agent.HealthListen, false, "/healthz")
 	},
-	Run: Run,
+	LogFile: func(c *config.Config) string { return filepath.Join(c.Agent.DataDir, "nex-agent.log") },
+	Run:     Run,
 }
 
-// Run starts nex-agent and blocks until ctx is cancelled.
+type collector interface {
+	Name() string
+	Run(ctx context.Context) error
+}
+
+// Run starts nex-agent and blocks until ctx is cancelled. Shutdown order:
+// collectors and receiver stop first, then the pipeline flushes everything
+// still in memory to the disk spool, so nothing collected is lost.
 func Run(ctx context.Context, l config.Loaded, log *slog.Logger) error {
 	cfg := l.Config.Agent
 	if err := os.MkdirAll(cfg.DataDir, 0o750); err != nil {
 		return fmt.Errorf("create data dir: %w", err)
 	}
+
+	info := hostinfo.Detect(ctx, cfg.Collectors.Host.RootPath)
+	hostAttrs := withOverrides(info.Attributes(), cfg.Resource)
+
+	sp, err := spool.Open(filepath.Join(cfg.DataDir, "spool"), int64(cfg.Pipeline.SpoolMaxBytes))
+	if err != nil {
+		return fmt.Errorf("open spool: %w", err)
+	}
+	exp, err := exporter.New(cfg.Server, "nex-agent/"+version.Version)
+	if err != nil {
+		return fmt.Errorf("exporter: %w", err)
+	}
+	defer exp.Close()
 	if cfg.Server.Token == "" {
 		log.Warn("agent.server.token is empty; the server will reject telemetry once ingestion auth is enabled")
+	}
+
+	pipe := pipeline.New(pipeline.Config{
+		MaxItems: cfg.Pipeline.BatchMaxItems,
+		MaxWait:  cfg.Pipeline.BatchMaxWait.Std(),
+	}, exp, sp, log.With("component", "pipeline"))
+
+	self := newSelfMonitor(pipe, hostAttrs, 30*time.Second, log)
+	collectors := []collector{self}
+	cc := cfg.Collectors
+	if cc.Host.Enabled {
+		collectors = append(collectors, host.New(cc.Host, pipe, hostAttrs, log.With("component", "host")))
+	}
+	if cc.Docker.Enabled {
+		collectors = append(collectors, docker.New(cc.Docker, pipe, hostAttrs, cfg.DataDir, log.With("component", "docker")))
+	}
+	if len(cc.Files) > 0 {
+		collectors = append(collectors, filetail.New(cc.Files, pipe, hostAttrs, cfg.DataDir, log.With("component", "files")))
+	}
+	if cfg.Receivers.OTLP.Enabled {
+		collectors = append(collectors, &receiverRunner{receiver.New(cfg.Receivers.OTLP, pipe, hostAttrs, log.With("component", "otlp"))})
+	}
+
+	names := make([]string, len(collectors))
+	for i, c := range collectors {
+		names[i] = c.Name()
+	}
+	log.Info("agent configured", "host", info.Name, "server", cfg.Server.Endpoint, "collectors", names,
+		"spooled_batches", sp.Len())
+
+	// The pipeline outlives the collectors so their final records are flushed.
+	pipeCtx, pipeCancel := context.WithCancel(context.WithoutCancel(ctx))
+	defer pipeCancel()
+	pipeDone := make(chan struct{})
+	go func() { pipe.Run(pipeCtx); close(pipeDone) }()
+
+	runCtx, stop := context.WithCancel(ctx)
+	defer stop()
+	var fatal error
+	var fatalOnce sync.Once
+	var wg sync.WaitGroup
+	for _, c := range collectors {
+		wg.Go(func() {
+			if err := c.Run(runCtx); err != nil && runCtx.Err() == nil {
+				fatalOnce.Do(func() { fatal = fmt.Errorf("%s: %w", c.Name(), err) })
+				stop()
+			}
+		})
 	}
 
 	reg := health.New(2 * time.Second)
 	reg.Add("data_dir", health.DirWritable(cfg.DataDir))
 	mux := http.NewServeMux()
 	reg.Register(mux)
+	mux.HandleFunc("GET /stats", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"version":    version.Version,
+			"host":       info.Name,
+			"collectors": names,
+			"process":    self.Latest(),
+			"pipeline":   pipe.Stats(),
+		})
+	})
+	wg.Go(func() {
+		if err := cli.Serve(runCtx, cli.NewHTTPServer(cfg.HealthListen, mux), config.TLSConfig{}, log); err != nil && runCtx.Err() == nil {
+			fatalOnce.Do(func() { fatal = fmt.Errorf("health server: %w", err) })
+			stop()
+		}
+	})
 
-	log.Info("collectors not implemented yet (milestone M2)", "server", cfg.Server.Endpoint)
-	return cli.Serve(ctx, cli.NewHTTPServer(cfg.HealthListen, mux), config.TLSConfig{}, log)
+	<-runCtx.Done()
+	log.Info("stopping collectors")
+	waitTimeout(&wg, 10*time.Second, log)
+	pipeCancel()
+	<-pipeDone
+	st := pipe.Stats()
+	log.Info("pipeline flushed", "sent", st.Sent, "spooled_batches", st.Spool.Batches, "dropped_items", st.DroppedItems)
+	return fatal
+}
+
+type receiverRunner struct{ r *receiver.Receiver }
+
+func (r *receiverRunner) Name() string                  { return "otlp" }
+func (r *receiverRunner) Run(ctx context.Context) error { return r.r.Run(ctx) }
+
+// withOverrides applies agent.resource on top of detected host attributes.
+func withOverrides(attrs []*commonpb.KeyValue, overrides map[string]string) []*commonpb.KeyValue {
+	keys := make([]string, 0, len(overrides))
+	for k := range overrides {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		replaced := false
+		for i, a := range attrs {
+			if a.Key == k {
+				attrs[i] = otlpx.Str(k, overrides[k])
+				replaced = true
+			}
+		}
+		if !replaced {
+			attrs = append(attrs, otlpx.Str(k, overrides[k]))
+		}
+	}
+	return attrs
+}
+
+func waitTimeout(wg *sync.WaitGroup, d time.Duration, log *slog.Logger) {
+	done := make(chan struct{})
+	go func() { wg.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(d):
+		log.Warn("collectors did not stop in time; continuing shutdown")
+	}
 }

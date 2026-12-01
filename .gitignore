@@ -26,3 +26,6 @@ Thumbs.db
 .env
 .env.*
 !.env.example
+
+# stray binaries from go build in the repo root
+/*.exe

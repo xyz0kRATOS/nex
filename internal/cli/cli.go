@@ -31,6 +31,10 @@ type App struct {
 	// HealthURL returns the local URL probed by the "healthcheck" command.
 	HealthURL func(*config.Config) string
 	Run       func(ctx context.Context, l config.Loaded, log *slog.Logger) error
+	// ServiceName, if set, lets the binary run as a Windows service under
+	// that name. Services have no console, so logs go to LogFile instead.
+	ServiceName string
+	LogFile     func(*config.Config) string
 }
 
 // Main runs the app with args (excluding the program name) and returns an exit code.
@@ -85,6 +89,9 @@ func Main(app App, args []string, stdout, stderr io.Writer) int {
 	case "run":
 		if !validate() {
 			return 1
+		}
+		if app.ServiceName != "" && isWindowsService() {
+			return runAsService(app, loaded)
 		}
 		log := logging.New(stderr, cfg.Log)
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -227,4 +234,22 @@ func NewHTTPServer(addr string, h http.Handler) *http.Server {
 		// WriteTimeout is left unset: live-tail SSE streams are long-lived.
 		MaxHeaderBytes: 1 << 20,
 	}
+}
+
+// runAsService runs the app under the Windows service control manager.
+func runAsService(app App, loaded config.Loaded) int {
+	w := io.Discard
+	if app.LogFile != nil {
+		if f, err := logging.NewRotatingFile(app.LogFile(&loaded.Config), 10<<20); err == nil {
+			defer f.Close()
+			w = f
+		}
+	}
+	log := logging.New(w, loaded.Config.Log)
+	log.Info("starting as service", "app", app.Name, "version", version.Version)
+	if err := runService(app.ServiceName, func(ctx context.Context) error { return app.Run(ctx, loaded, log) }); err != nil {
+		log.Error("service exited with error", "err", err)
+		return 1
+	}
+	return 0
 }
