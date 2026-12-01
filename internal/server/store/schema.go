@@ -1,0 +1,203 @@
+package store
+
+// Schemas are append-only lists of migration steps per file kind. Never edit
+// a released step; add a new one. Each file records its version in
+// PRAGMA user_version.
+
+var metaSchema = []string{`
+CREATE TABLE resources (
+	id             INTEGER PRIMARY KEY,
+	fp             INTEGER NOT NULL UNIQUE,
+	service        TEXT NOT NULL,
+	namespace      TEXT NOT NULL DEFAULT '',
+	host           TEXT NOT NULL DEFAULT '',
+	container_id   TEXT NOT NULL DEFAULT '',
+	container_name TEXT NOT NULL DEFAULT '',
+	attrs          TEXT NOT NULL,
+	first_seen     INTEGER NOT NULL,
+	last_seen      INTEGER NOT NULL
+);
+CREATE INDEX resources_service ON resources(service);
+
+CREATE TABLE services (
+	name       TEXT PRIMARY KEY,
+	namespace  TEXT NOT NULL DEFAULT '',
+	first_seen INTEGER NOT NULL,
+	last_seen  INTEGER NOT NULL
+) WITHOUT ROWID;
+
+CREATE TABLE metric_series (
+	id          INTEGER PRIMARY KEY,
+	hash        INTEGER NOT NULL UNIQUE,
+	name        TEXT NOT NULL,
+	type        INTEGER NOT NULL,
+	temporality INTEGER NOT NULL DEFAULT 0,
+	monotonic   INTEGER NOT NULL DEFAULT 0,
+	unit        TEXT NOT NULL DEFAULT '',
+	resource_id INTEGER NOT NULL,
+	service     TEXT NOT NULL DEFAULT '',
+	labels      TEXT NOT NULL,
+	first_seen  INTEGER NOT NULL,
+	last_seen   INTEGER NOT NULL
+);
+CREATE INDEX metric_series_name ON metric_series(name, service);
+
+CREATE TABLE log_fingerprints (
+	fp         INTEGER NOT NULL,
+	service    TEXT NOT NULL,
+	template   TEXT NOT NULL,
+	sev        INTEGER NOT NULL,
+	first_seen INTEGER NOT NULL,
+	last_seen  INTEGER NOT NULL,
+	count      INTEGER NOT NULL,
+	PRIMARY KEY (fp, service)
+) WITHOUT ROWID;
+CREATE INDEX log_fingerprints_last ON log_fingerprints(last_seen);
+
+CREATE TABLE events (
+	id          INTEGER PRIMARY KEY,
+	ts          INTEGER NOT NULL,
+	kind        TEXT NOT NULL,
+	service     TEXT NOT NULL DEFAULT '',
+	resource_id INTEGER NOT NULL DEFAULT 0,
+	title       TEXT NOT NULL,
+	attrs       TEXT
+);
+CREATE INDEX events_ts ON events(ts);
+
+CREATE TABLE users (
+	id            INTEGER PRIMARY KEY,
+	email         TEXT NOT NULL UNIQUE,
+	password_hash TEXT NOT NULL,
+	role          TEXT NOT NULL,
+	created_at    INTEGER NOT NULL
+);
+
+CREATE TABLE sessions (
+	token_hash BLOB PRIMARY KEY,
+	user_id    INTEGER NOT NULL,
+	created_at INTEGER NOT NULL,
+	expires_at INTEGER NOT NULL
+) WITHOUT ROWID;
+
+CREATE TABLE api_tokens (
+	id           INTEGER PRIMARY KEY,
+	name         TEXT NOT NULL,
+	kind         TEXT NOT NULL,
+	prefix       TEXT NOT NULL,
+	token_hash   BLOB NOT NULL UNIQUE,
+	created_at   INTEGER NOT NULL,
+	last_used_at INTEGER NOT NULL DEFAULT 0,
+	revoked_at   INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE kv (
+	key   TEXT PRIMARY KEY,
+	value TEXT NOT NULL
+) WITHOUT ROWID`}
+
+var logsSchema = []string{`
+CREATE TABLE logs (
+	id          INTEGER PRIMARY KEY,
+	ts          INTEGER NOT NULL,
+	observed    INTEGER NOT NULL,
+	resource_id INTEGER NOT NULL,
+	service     TEXT NOT NULL,
+	sev         INTEGER NOT NULL,
+	sev_text    TEXT NOT NULL,
+	body        TEXT NOT NULL,
+	fp          INTEGER NOT NULL,
+	trace_id    BLOB,
+	span_id     BLOB,
+	attrs       TEXT
+);
+CREATE INDEX logs_ts ON logs(ts);
+CREATE INDEX logs_service_ts ON logs(service, ts);
+CREATE INDEX logs_fp_ts ON logs(fp, ts);
+CREATE INDEX logs_trace ON logs(trace_id) WHERE trace_id IS NOT NULL;
+CREATE VIRTUAL TABLE logs_fts USING fts5(body, content='logs', content_rowid='id', tokenize='unicode61 remove_diacritics 2')`}
+
+var spansSchema = []string{`
+CREATE TABLE spans (
+	trace_id       BLOB NOT NULL,
+	span_id        BLOB NOT NULL,
+	parent_span_id BLOB,
+	service        TEXT NOT NULL,
+	name           TEXT NOT NULL,
+	kind           INTEGER NOT NULL,
+	start          INTEGER NOT NULL,
+	dur            INTEGER NOT NULL,
+	status         INTEGER NOT NULL,
+	status_msg     TEXT NOT NULL DEFAULT '',
+	http_status    INTEGER NOT NULL DEFAULT 0,
+	peer           TEXT NOT NULL DEFAULT '',
+	resource_id    INTEGER NOT NULL,
+	attrs          TEXT,
+	events         TEXT,
+	PRIMARY KEY (trace_id, span_id)
+) WITHOUT ROWID;
+CREATE INDEX spans_service_start ON spans(service, start);
+
+CREATE TABLE traces (
+	trace_id     BLOB PRIMARY KEY,
+	start        INTEGER NOT NULL,
+	end          INTEGER NOT NULL,
+	root_service TEXT NOT NULL DEFAULT '',
+	root_name    TEXT NOT NULL DEFAULT '',
+	spans        INTEGER NOT NULL,
+	errors       INTEGER NOT NULL
+) WITHOUT ROWID;
+CREATE INDEX traces_start ON traces(start);
+CREATE INDEX traces_root_start ON traces(root_service, start)`}
+
+var metricsSchema = []string{`
+CREATE TABLE points (
+	series_id INTEGER NOT NULL,
+	ts        INTEGER NOT NULL,
+	value     REAL NOT NULL,
+	PRIMARY KEY (series_id, ts)
+) WITHOUT ROWID;
+CREATE TABLE hist_points (
+	series_id INTEGER NOT NULL,
+	ts        INTEGER NOT NULL,
+	count     INTEGER NOT NULL,
+	sum       REAL NOT NULL,
+	bounds    TEXT NOT NULL,
+	counts    TEXT NOT NULL,
+	PRIMARY KEY (series_id, ts)
+) WITHOUT ROWID`}
+
+// rollupSchema is shared by the 1-minute and 1-hour rollup files.
+var rollupSchema = []string{`
+CREATE TABLE metric_rollup (
+	series_id INTEGER NOT NULL,
+	ts        INTEGER NOT NULL,
+	min       REAL NOT NULL,
+	max       REAL NOT NULL,
+	sum       REAL NOT NULL,
+	count     INTEGER NOT NULL,
+	last      REAL NOT NULL,
+	PRIMARY KEY (series_id, ts)
+) WITHOUT ROWID;
+CREATE TABLE service_red (
+	ts        INTEGER NOT NULL,
+	service   TEXT NOT NULL,
+	operation TEXT NOT NULL,
+	calls     INTEGER NOT NULL,
+	errors    INTEGER NOT NULL,
+	dur_sum   REAL NOT NULL,
+	sketch    BLOB NOT NULL,
+	PRIMARY KEY (service, operation, ts)
+) WITHOUT ROWID;
+CREATE INDEX service_red_ts ON service_red(ts);
+CREATE TABLE service_edges (
+	ts      INTEGER NOT NULL,
+	parent  TEXT NOT NULL,
+	child   TEXT NOT NULL,
+	calls   INTEGER NOT NULL,
+	errors  INTEGER NOT NULL,
+	dur_sum REAL NOT NULL,
+	sketch  BLOB NOT NULL,
+	PRIMARY KEY (parent, child, ts)
+) WITHOUT ROWID;
+CREATE INDEX service_edges_ts ON service_edges(ts)`}
