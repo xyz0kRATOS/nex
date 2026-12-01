@@ -333,6 +333,32 @@ func TestServerEndToEnd(t *testing.T) {
 		ts.get(t, "/api/v1/edges?from=now-1h", &edges)
 		return len(edges.Edges) == 1 && edges.Edges[0].Parent == "checkout" && edges.Edges[0].Child == "payments"
 	})
+	var health struct {
+		Services []struct {
+			Service, Status string
+			Score           float64
+			Components      []struct{ Name string }
+		}
+	}
+	ts.get(t, "/api/v1/health", &health)
+	byName := map[string]float64{}
+	statusOf := map[string]string{}
+	for _, h := range health.Services {
+		byName[h.Service], statusOf[h.Service] = h.Score, h.Status
+	}
+	// checkout failed its only request and calls a failing service: critical.
+	// payments' only request failed too, but it also has latency and the 90%
+	// CPU sample sent above, which make it degraded rather than critical.
+	// frontend sent only logs: no basis for a score.
+	if statusOf["checkout"] != "critical" || statusOf["payments"] != "degraded" || statusOf["frontend"] != "unknown" {
+		t.Errorf("health = %+v", health.Services)
+	}
+	for _, h := range health.Services {
+		if h.Service == "payments" && len(h.Components) != 3 {
+			t.Errorf("payments components = %+v (errors, latency, saturation)", h.Components)
+		}
+	}
+
 	var edgeRED struct {
 		Points []struct{ Calls, Errors int }
 	}

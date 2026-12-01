@@ -313,3 +313,18 @@ func (a *API) postEvent(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusCreated, map[string]any{"time": ts.UTC(), "kind": body.Kind})
 }
+
+// GET /api/v1/health?to — every service's health over the 15 minutes ending at to.
+func (a *API) health(w http.ResponseWriter, r *http.Request) {
+	_, to, err := timeRange(r)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	res, err := a.Engine.Health(r.Context(), to)
+	if err != nil {
+		a.internal(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}

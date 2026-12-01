@@ -22,6 +22,8 @@ type Engine struct {
 
 	resMu sync.Mutex
 	res   map[int64]Resource
+
+	base baselineCache
 }
 
 // NewEngine returns a query engine.

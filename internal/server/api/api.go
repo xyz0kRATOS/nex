@@ -56,6 +56,7 @@ func (a *API) Register(mux *http.ServeMux) {
 	mux.Handle("GET /api/v1/services/{name}/red", read(http.HandlerFunc(a.red)))
 	mux.Handle("GET /api/v1/edges", read(http.HandlerFunc(a.edges)))
 	mux.Handle("GET /api/v1/edges/red", read(http.HandlerFunc(a.edgeRED)))
+	mux.Handle("GET /api/v1/health", read(http.HandlerFunc(a.health)))
 	mux.Handle("GET /api/v1/services/{name}/error-origins", read(http.HandlerFunc(a.errorOrigins)))
 	mux.Handle("GET /api/v1/logs", read(http.HandlerFunc(a.logs)))
 	mux.Handle("GET /api/v1/logs/tail", read(http.HandlerFunc(a.tail)))
