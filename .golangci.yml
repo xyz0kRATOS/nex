@@ -37,6 +37,9 @@ linters:
         - name: unused-parameter
           disabled: true
   exclusions:
+    paths:
+      # npm packages occasionally ship Go sources.
+      - web/node_modules
     presets:
       - std-error-handling
     rules:
@@ -50,6 +53,9 @@ linters:
         text: G404
 
 formatters:
+  exclusions:
+    paths:
+      - web/node_modules
   enable:
     - gofumpt
     - goimports

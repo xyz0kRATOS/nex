@@ -55,6 +55,24 @@ jobs:
             echo "::error::${line}"
           done
 
+  web:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "22.x"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm test
+      - run: npm run build
+
   demo:
     runs-on: ubuntu-latest
     defaults:
@@ -116,6 +134,8 @@ jobs:
           curl -fsS http://localhost:8080/healthz
           curl -fsS http://localhost:8080/readyz
           curl -fsS http://localhost:8080/version
+          # The dashboard is embedded and served for client-side routes.
+          curl -fsS http://localhost:8080/services | grep -q '<div id="root">'
       - name: Logs on failure
         if: failure()
         run: docker compose logs

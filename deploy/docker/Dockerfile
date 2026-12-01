@@ -5,12 +5,22 @@
 #   docker build -f deploy/docker/Dockerfile --target agent  -t nex-agent  .
 
 ARG GO_VERSION=1.26.3
+ARG NODE_VERSION=22.22
+
+# --- dashboard (static files; architecture-independent) ------------------------
+FROM --platform=$BUILDPLATFORM node:${NODE_VERSION}-alpine AS web
+WORKDIR /src/web
+COPY web/package.json web/package-lock.json ./
+RUN --mount=type=cache,target=/root/.npm npm ci --no-audit --no-fund
+COPY web/ ./
+RUN npm run build
 
 FROM --platform=$BUILDPLATFORM golang:${GO_VERSION}-alpine AS build
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN --mount=type=cache,target=/go/pkg/mod go mod download
 COPY . .
+COPY --from=web /src/internal/webui/dist ./internal/webui/dist
 ARG TARGETOS TARGETARCH
 ARG VERSION=dev COMMIT=unknown DATE=unknown
 RUN --mount=type=cache,target=/go/pkg/mod \

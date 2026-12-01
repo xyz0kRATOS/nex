@@ -5,3 +5,5 @@ data
 web/node_modules
 **/*.db
 coverage.*
+internal/webui/dist/assets
+internal/webui/dist/index.html

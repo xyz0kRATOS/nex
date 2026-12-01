@@ -1,0 +1,1 @@
+Built dashboard assets land here (vite build). This file keeps the directory in git so go:embed works in a clean checkout.

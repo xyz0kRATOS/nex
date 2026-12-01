@@ -35,6 +35,7 @@ import (
 	"github.com/xyz0kRATOS/nex/internal/server/query"
 	"github.com/xyz0kRATOS/nex/internal/server/store"
 	"github.com/xyz0kRATOS/nex/internal/version"
+	"github.com/xyz0kRATOS/nex/internal/webui"
 )
 
 // MaxOTLPBody bounds one decompressed OTLP request.
@@ -151,6 +152,8 @@ func Run(ctx context.Context, l config.Loaded, log *slog.Logger) error {
 		Retention: cfg.Retention, SessionTTL: cfg.Auth.SessionTTL.Std(), Status: statusFn,
 		Log: log.With("component", "api"),
 	}).Register(mux)
+
+	mux.Handle("/", webui.Handler()) // dashboard; more specific routes above take precedence
 
 	srv := cli.NewHTTPServer(cfg.HTTP.Listen, securityHeaders(mux))
 	httpErr := cli.Serve(runCtx, srv, cfg.HTTP.TLS, log)

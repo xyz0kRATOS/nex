@@ -29,3 +29,10 @@ Thumbs.db
 
 # stray binaries from go build in the repo root
 /*.exe
+
+# built dashboard (keep the placeholder for go:embed)
+/internal/webui/dist/*
+!/internal/webui/dist/.gitkeep
+
+# local Claude Code launch configs
+/.claude/

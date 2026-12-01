@@ -1,0 +1,159 @@
+// Response shapes of the nex REST API (see docs/api.md).
+
+export interface User {
+  id: number;
+  email: string;
+  role: "admin" | "viewer";
+}
+
+export interface ServiceSummary {
+  name: string;
+  namespace?: string;
+  first_seen: string;
+  last_seen: string;
+  calls: number;
+  errors: number;
+  rate_per_sec: number;
+  error_rate: number;
+  p50_ms: number;
+  p95_ms: number;
+  p99_ms: number;
+  operations?: string[];
+}
+
+export interface REDPoint {
+  time: string;
+  calls: number;
+  errors: number;
+  rate_per_sec: number;
+  error_rate: number;
+  p50_ms: number;
+  p95_ms: number;
+  p99_ms: number;
+}
+
+export interface Edge {
+  parent: string;
+  child: string;
+  calls: number;
+  errors: number;
+  rate_per_sec: number;
+  error_rate: number;
+  p50_ms: number;
+  p95_ms: number;
+  p99_ms: number;
+}
+
+export interface Resource {
+  service: string;
+  namespace?: string;
+  host?: string;
+  container_id?: string;
+  container_name?: string;
+}
+
+export interface LogEntry {
+  time: string;
+  service: string;
+  severity: string;
+  severity_number: number;
+  body: string;
+  trace_id?: string;
+  span_id?: string;
+  fingerprint?: string;
+  attributes?: Record<string, string>;
+  resource: Resource;
+}
+
+export interface LogResult {
+  logs: LogEntry[];
+  next?: string;
+}
+
+export interface TailEvent {
+  time: string;
+  service: string;
+  severity: string;
+  severity_number: number;
+  body: string;
+  trace_id?: string;
+  span_id?: string;
+}
+
+export interface ErrorGroup {
+  fingerprint: string;
+  service: string;
+  template: string;
+  severity_number: number;
+  count: number;
+  first_seen: string;
+  last_seen: string;
+}
+
+export interface TraceSummary {
+  trace_id: string;
+  start: string;
+  duration_ms: number;
+  root_service: string;
+  root_name: string;
+  spans: number;
+  errors: number;
+}
+
+export interface Span {
+  span_id: string;
+  parent_span_id?: string;
+  service: string;
+  name: string;
+  kind: string;
+  start: string;
+  duration_ms: number;
+  status: "unset" | "ok" | "error";
+  status_message?: string;
+  http_status?: number;
+  peer?: string;
+  attributes?: Record<string, string>;
+  resource: Resource;
+}
+
+export interface TraceDetail {
+  trace_id: string;
+  spans: Span[];
+  logs: LogEntry[];
+}
+
+export interface MetricName {
+  name: string;
+  type: "gauge" | "sum" | "histogram";
+  unit?: string;
+  services: string[];
+}
+
+export interface MetricSeries {
+  labels: Record<string, string>;
+  points: [number, number][];
+}
+
+export interface MetricResult {
+  name: string;
+  unit?: string;
+  step_seconds: number;
+  resolution: "raw" | "1m" | "1h";
+  series: MetricSeries[];
+  truncated?: boolean;
+}
+
+export interface NexEvent {
+  time: string;
+  kind: string;
+  service?: string;
+  title: string;
+  attributes?: Record<string, string>;
+}
+
+export interface Status {
+  version: { version: string; commit: string };
+  uptime_seconds: number;
+  storage_bytes: Record<string, number>;
+  ingested: { logs: number; spans: number; points: number };
+}

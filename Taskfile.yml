@@ -16,8 +16,32 @@ tasks:
     cmds: [task --list]
     silent: true
 
+  web:
+    desc: Build the dashboard into internal/webui/dist (needs Node 22)
+    dir: web
+    sources: [src/**/*, index.html, package.json, package-lock.json, vite.config.ts]
+    generates: [../internal/webui/dist/index.html]
+    cmds:
+      - npm ci --no-audit --no-fund
+      - npm run build
+
+  web:dev:
+    desc: Dashboard dev server on :5173, proxying the API to localhost:8080
+    dir: web
+    cmds:
+      - npm run dev
+
+  web:check:
+    desc: Typecheck, lint and test the dashboard
+    dir: web
+    cmds:
+      - npm run typecheck
+      - npm run lint
+      - npm test
+
   build:
-    desc: Build nex-server, nex-agent and nexctl into ./bin
+    desc: Build the dashboard and nex-server, nex-agent and nexctl into ./bin
+    deps: [web]
     env: {CGO_ENABLED: "0"}
     cmds:
       - go build -trimpath -ldflags "{{.LDFLAGS}}" -o bin/ ./cmd/...
@@ -59,6 +83,7 @@ tasks:
     cmds:
       - task: lint
       - task: test
+      - task: web:check
       - docker compose config -q
 
   docker:
