@@ -19,6 +19,7 @@ time-series chart to zoom** into that window.
 
 | Page | What it shows |
 |---|---|
+| **Incidents** | Open and resolved incidents with their likely cause. An incident shows its root-cause explanation with confidence, reasons and evidence links; error-rate and p95 charts of the affected services; a **timeline** from deploys and crashes through anomalies to recovery; its signals; and the other candidates considered. A pulsing pill in the sidebar shows open incidents on every page. See [Incidents](incidents.md). |
 | **Services** | Every service with its health score, throughput, error rate and p50/p95/p99 latency over the range, sortable; totals; the dependency table (caller → callee with error rate and latency per edge). |
 | **Service map** | The dependency graph, built from traces: callers on the left, nodes coloured by health with throughput, error rate and p95; edges sized by call rate, coloured by error rate and labelled with p95. Databases and external APIs appear dashed. Click a service for its health breakdown, an edge for its history; hover to highlight neighbours. |
 | **Service detail** | Throughput, error rate and latency charts; deploy and container lifecycle events as dashed markers; container CPU and memory; its **health breakdown**; **where its errors start** (see below); its dependencies and callers with per-edge error rate and p95/p99; top error signatures; recent warnings and errors. |

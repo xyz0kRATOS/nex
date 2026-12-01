@@ -14,13 +14,14 @@ and an explained guess at the root-cause service.
 - **Self-contained:** one `docker compose up`, embedded storage, no cloud
   account, no telemetry sent anywhere.
 
-> **Status: early development (milestone M6 of 7).** The agent collects host,
-> container and application telemetry; the server stores it, links logs to
-> traces, and serves a dashboard: services with explainable health scores, a
-> dependency map built from traces, logs with live tail, errors, trace
-> waterfalls with critical path and error origins, metrics and
-> infrastructure. Automated incident detection and root-cause hints come in
-> M7. See the [roadmap](#roadmap).
+> **Status: v1 feature-complete (milestone M7 of 7), early and unreleased.**
+> The agent collects host, container and application telemetry; the server
+> stores it, links logs to traces, and serves a dashboard: services with
+> explainable health scores, a dependency map built from traces, logs with
+> live tail, errors, trace waterfalls with critical path and error origins,
+> metrics and infrastructure. It also opens **incidents** automatically, with
+> a rule-based root cause and an evidence timeline
+> ([how it works](docs/incidents.md)). See the [roadmap](#roadmap).
 
 ## Quickstart
 
@@ -104,7 +105,7 @@ nex-server config validate
 | M4 | Dashboard: services, logs, metrics, live tail, login | done |
 | M5 | Traces: waterfall, log–trace linking, per-edge latency | done |
 | M6 | Service dependency graph and health scores | done |
-| M7 | Incident detection, evidence timeline, root-cause hints | next |
+| M7 | Incident detection, evidence timeline, root-cause hints | done |
 
 ## Documentation
 
@@ -112,6 +113,7 @@ nex-server config validate
 - [Connecting your applications (OpenTelemetry, log/trace linking)](docs/instrumentation.md)
 - [Agent: what it collects, delivery guarantees, running it](docs/agent.md)
 - [Dashboard guide](docs/dashboard.md)
+- [Incidents: detection, grouping, root cause](docs/incidents.md)
 - [REST API and search syntax](docs/api.md)
 - [Configuration reference](docs/config.md)
 - [Security notes](docs/security.md)

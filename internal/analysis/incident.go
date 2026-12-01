@@ -591,11 +591,10 @@ func rootEvidence(rc *RootCause, in IncidentInput) []Link {
 		Link{Type: "logs", Label: svc + " warnings and errors", Params: with(w, "q", "service:"+svc+" level:>=warn")},
 		Link{Type: "traces", Label: "failing traces through " + svc, Params: with(w, "service", svc, "errors", "1")},
 	)
-	seen := map[string]bool{}
-	for _, o := range in.Origins {
-		if o.Example != "" && (o.Service == svc || o.Peer == rc.Name) && !seen[o.Example] {
-			seen[o.Example] = true
+	for _, o := range in.Origins { // one example is enough
+		if o.Example != "" && (o.Service == svc || o.Peer == rc.Name) {
 			links = append(links, Link{Type: "trace", Label: "example failing trace", Params: map[string]string{"id": o.Example}})
+			break
 		}
 	}
 	return links

@@ -53,7 +53,8 @@ internal/
   otlpx/        OTLP protobuf helpers (attributes, metrics, OTLP/JSON)
   otlpgrpc/     zstd compressor, pass-through codec, otlptest sink
   otlprecv/     OTLP gRPC services + HTTP /v1/* handlers (agent receiver, server ingest)
-  analysis/     trace analysis (critical path, self time, error origins) and health scoring
+  analysis/     trace analysis, health scoring, incident root cause and timeline
+  detect/       anomaly detectors (robust baselines, persistence, presets)
   sketch/       mergeable latency quantile sketch (1% relative accuracy)
   fingerprint/  log message templates and signatures
   webui/        embeds and serves the built dashboard (SPA fallback, CSP, caching)
@@ -63,6 +64,7 @@ internal/
     query/      search syntax and the read-side engine
     api/        REST API, sessions, live tail
     auth/       tokens, users, sessions, first-run bootstrap
+    incidents/  detection job, incident grouping and lifecycle, storage
   agent/        agent wiring, self metrics, /stats
     collector/  host, docker, filetail
     hostinfo/   host identity (also from a container via /hostfs)

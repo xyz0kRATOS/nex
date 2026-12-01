@@ -182,7 +182,7 @@ function SignalRow({ s }: { s: IncidentSignal }) {
       <td>{kindLabel(s.kind)}</td>
       <td className="num nowrap faint">{new Date(s.start * 1000).toLocaleTimeString()}</td>
       <td className="num nowrap">{signalValue(s.kind, s.peak)}</td>
-      <td className="num nowrap faint">{s.baseline ? signalValue(s.kind, s.baseline) : "–"}</td>
+      <td className="num nowrap faint">{s.kind === "new_error" ? "–" : signalValue(s.kind, s.baseline)}</td>
       <td className="muted">{s.detail}</td>
     </tr>
   );

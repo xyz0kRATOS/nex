@@ -51,6 +51,18 @@ The default is the last hour.
 | `GET /events` | `from, to, service, limit` | Container lifecycle events (start, die, oom, restart, health) and deploy markers. |
 | `POST /events` | `{"kind":"deploy","service","title","time"?,"attributes"?}` | Record a deploy (or any) event. |
 
+### Incidents
+
+| Method and path | Params | Returns |
+|---|---|---|
+| `GET /incidents` | `status (open, resolved), from, to, limit (≤500)` | Incidents newest first, each with `root_cause` (name, kind, confidence, summary), services and signals. Without `from`/`to`, the most recent; with them, those overlapping the range. Also `open`: how many are open. |
+| `GET /incidents/{id}` | | One incident: `signals` (service, kind, start, value, baseline, peak, detail), `analysis.root_cause` (summary, confidence, score, reasons, evidence links, other affected services), `analysis.candidates`, `analysis.timeline` (ts, kind, title, detail, evidence links) and an optional `analysis.summary` from a configured summarizer. |
+
+Evidence links are `{type, label, params}`. `type` is one of `logs` (`q`),
+`traces` (`service`, `errors`, `sort`), `trace` (`id`), `metric` (`name`,
+`service`), `service` (`name`) or `edge` (`parent`, `child`). Range params
+`from`/`to` are in unix milliseconds. See [Incidents](incidents.md).
+
 ### Logs
 
 | Method and path | Params | Returns |

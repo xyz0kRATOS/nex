@@ -37,6 +37,8 @@ by underscores. Precedence: defaults < file < environment.
 | `agent.server.token_file` | `NEX_AGENT_SERVER_TOKEN_FILE` |
 | `server.auth.agent_token_file` | `NEX_SERVER_AUTH_AGENT_TOKEN_FILE` |
 | `agent.pipeline.spool_max_bytes` | `NEX_AGENT_PIPELINE_SPOOL_MAX_BYTES` |
+| `server.incidents.enabled` | `NEX_SERVER_INCIDENTS_ENABLED` |
+| `server.incidents.sensitivity` | `NEX_SERVER_INCIDENTS_SENSITIVITY` |
 
 Two extra variables are not config fields:
 
@@ -44,7 +46,7 @@ Two extra variables are not config fields:
 - `NEX_HOSTNAME`: overrides the host name the agent reports.
 
 Lists of strings are comma-separated. Lists of objects (`agent.collectors.files`)
-and maps (`agent.resource`) can only be set in the file.
+and maps (`agent.resource`, `server.incidents.services`) can only be set in the file.
 
 ## Value formats
 
@@ -65,7 +67,10 @@ nex-agent  config validate
 Rules include: listen addresses must have a port; TLS needs both files;
 retention values must be at least 1h and satisfy
 `metrics_raw <= metrics_1m <= metrics_1h`; the agent endpoint must be
-`host:port`; and each `files` entry needs at least one `include` glob.
+`host:port`; each `files` entry needs at least one `include` glob; and
+incident sensitivities must be `low`, `medium` or `high` (per-service
+`error_rate` between 0 and 1). See [Incidents](incidents.md) for what the
+detection settings do.
 
 ## Secrets
 
