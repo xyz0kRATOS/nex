@@ -60,12 +60,19 @@ func (c *zstdCompressor) Compress(w io.Writer) (io.WriteCloser, error) {
 type pooledDecoder struct {
 	*zstd.Decoder
 	pool *sync.Pool
+	done bool
 }
 
+// Read returns the decoder to the pool at EOF, exactly once; reads after
+// that keep returning EOF without touching the (possibly reused) decoder.
 func (d *pooledDecoder) Read(p []byte) (int, error) {
+	if d.done {
+		return 0, io.EOF
+	}
 	n, err := d.Decoder.Read(p)
 	if errors.Is(err, io.EOF) {
-		d.pool.Put(d)
+		d.done = true
+		d.pool.Put(&pooledDecoder{Decoder: d.Decoder, pool: d.pool})
 	}
 	return n, err
 }
