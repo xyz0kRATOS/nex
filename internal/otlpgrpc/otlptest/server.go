@@ -29,6 +29,7 @@ type Server struct {
 	token string
 
 	mu       sync.Mutex
+	discard  bool // count only; don't retain requests (benchmarks)
 	failCode codes.Code
 	logs     []*collogspb.ExportLogsServiceRequest
 	metrics  []*colmetricspb.ExportMetricsServiceRequest
@@ -61,6 +62,13 @@ func Start(addr, token string) (*Server, error) {
 	coltracepb.RegisterTraceServiceServer(s.srv, traceSvc{s: s})
 	go func() { _ = s.srv.Serve(ln) }()
 	return s, nil
+}
+
+// Discard stops retaining received requests; only counts are kept.
+func (s *Server) Discard() {
+	s.mu.Lock()
+	s.discard = true
+	s.mu.Unlock()
 }
 
 // Stop shuts the server down immediately.
@@ -142,7 +150,9 @@ func (l logsSvc) Export(ctx context.Context, r *collogspb.ExportLogsServiceReque
 	}
 	l.s.mu.Lock()
 	defer l.s.mu.Unlock()
-	l.s.logs = append(l.s.logs, r)
+	if !l.s.discard {
+		l.s.logs = append(l.s.logs, r)
+	}
 	for _, rl := range r.ResourceLogs {
 		for _, sl := range rl.ScopeLogs {
 			l.s.counts.LogRecords += len(sl.LogRecords)
@@ -162,7 +172,9 @@ func (m metricsSvc) Export(ctx context.Context, r *colmetricspb.ExportMetricsSer
 	}
 	m.s.mu.Lock()
 	defer m.s.mu.Unlock()
-	m.s.metrics = append(m.s.metrics, r)
+	if !m.s.discard {
+		m.s.metrics = append(m.s.metrics, r)
+	}
 	for _, rm := range r.ResourceMetrics {
 		for _, sm := range rm.ScopeMetrics {
 			for _, mt := range sm.Metrics {
@@ -184,7 +196,9 @@ func (t traceSvc) Export(ctx context.Context, r *coltracepb.ExportTraceServiceRe
 	}
 	t.s.mu.Lock()
 	defer t.s.mu.Unlock()
-	t.s.traces = append(t.s.traces, r)
+	if !t.s.discard {
+		t.s.traces = append(t.s.traces, r)
+	}
 	for _, rs := range r.ResourceSpans {
 		for _, ss := range rs.ScopeSpans {
 			t.s.counts.Spans += len(ss.Spans)
