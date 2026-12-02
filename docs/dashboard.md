@@ -56,8 +56,8 @@ the reasons it is low.
 Each span is a bar on a shared time ruler, nested under its parent; collapse
 subtrees with the arrows. Colours identify services; failing spans are red.
 
-- **Critical path** (dark band): the chain of work that determined how long
-  the request took. Work off this path ran in parallel and did not delay the
+- **Critical path** (the solid band drawn over a bar): the chain of work that
+  determined how long the request took. Work off this path ran in parallel and did not delay the
   response. "Critical path only" hides everything else.
 - **origin**: a failing span none of whose children failed. That is where the
   error started; failing spans above it only passed it on.

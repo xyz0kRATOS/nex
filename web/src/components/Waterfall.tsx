@@ -155,8 +155,9 @@ export function Waterfall({ spans, analysis, selected, onSelect }: Props) {
         );
       })}
       <div className="help" style={{ padding: "8px 12px" }}>
-        Bars show each span; the dark band is the <b>critical path</b>, the chain of work that determined how
-        long the request took. Speeding up anything off that path would not make this request faster.
+        Bars show each span; the solid band drawn over a bar is the <b>critical path</b>, the chain of work
+        that determined how long the request took. Speeding up anything off that path would not make this
+        request faster.
       </div>
     </div>
   );

@@ -6,7 +6,7 @@ import { Page } from "../components/Layout";
 import { alignSeries, Chart } from "../components/Chart";
 import { Empty, ErrorBox, Loading, Panel } from "../components/common";
 import { apiRange, resolveRange } from "../lib/time";
-import { fmtUnit } from "../lib/format";
+import { fmtPctAuto, fmtUnit } from "../lib/format";
 import { useRange, useSearchParams, useSetSearch } from "../lib/hooks";
 
 const AGGS = ["avg", "max", "min", "sum", "last", "rate"];
@@ -18,7 +18,14 @@ function unitFormatter(unit: string | undefined): (v: number) => string {
   const key = unit ?? "";
   let f = formatters.get(key);
   if (!f) {
-    f = (v: number) => (key === "By/s" ? fmtUnit(v, "By") + "/s" : fmtUnit(v, unit));
+    // Ratios get as many decimals as their size needs, so tiny values don't
+    // collapse into repeated "0.1%" / "<0.1%" axis labels.
+    f =
+      key === "By/s"
+        ? (v: number) => fmtUnit(v, "By") + "/s"
+        : key === "1"
+          ? fmtPctAuto
+          : (v: number) => fmtUnit(v, unit);
     formatters.set(key, f);
   }
   return f;
