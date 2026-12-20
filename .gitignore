@@ -37,3 +37,6 @@ Thumbs.db
 # local Claude Code launch configs
 /.claude/
 /web/*.tsbuildinfo
+
+# e2e screenshots (scripts/e2e/ui.sh)
+/.e2e-shots/

@@ -65,4 +65,49 @@ errors, fetch/XHR spans with scrubbed URLs, and no query strings.
 | `PLAYWRIGHT_VERSION` | `1.49.1` | Playwright image and package version |
 | `NEX_E2E_PORT` | `18090` | Host port for the server |
 
-Both scripts clean up the containers, networks and clusters they create.
+## Dashboard walkthrough: `ui.sh`
+
+Starts the compose stack with the demo profile as compose project `nexui`
+(server on `127.0.0.1:18080`, the payments fault endpoint on `127.0.0.1:18082`,
+nothing on the default ports) plus a webhook receiver
+(`mendhak/http-https-echo`), waits for traffic, injects a 40% error rate into
+payments, and has headless Chromium run [`ui/ui.mjs`](ui/ui.mjs) as a user
+would:
+
+- sign-in: a deep link redirects to the login page and back, a wrong password
+  is refused, sign-out;
+- Services (sort, detail, RED CSV/JSON), the dependency page, Service map,
+  Logs (search, syntax help, row details, CSV/JSON, saving a search and
+  opening it from **Saved**, **Copy link** through the clipboard, live tail),
+  Errors, Traces (filters, slowest first, CSV, the waterfall and its span
+  panel, logs around a span), Metrics, Infrastructure, Browser, Ask (shows
+  that AI is off);
+- an incident: acknowledge, assign, note, postmortem link, resolve, reopen;
+- Alerts: a webhook channel and its **Test**, a rule that fires and notifies
+  the receiver, a silence; Uptime HTTP and TCP checks that report up; an SLO;
+  a log-based metric; a dashboard with two panels that survive a reload, and
+  its JSON export;
+- Admin: a viewer with a generated password (copied), the last-admin guard,
+  role change, password reset, **Sign out everywhere** ending the viewer's
+  live session, delete; ingest/read/browser/backup tokens (secret shown once
+  and copied), rate limits, a bad limit refused, revocation; the audit log
+  filters and CSV; Settings without secrets; the light theme;
+- as the viewer, in a second browser: no admin section, admin pages and the
+  admin API refused, no admin-only buttons, a saved search and a dashboard of
+  their own;
+- a 390px-wide phone screen: no page is wider than the screen.
+
+Every step fails on a console error, an uncaught exception or an unexpected
+4xx/5xx response, and leaves a screenshot in `.e2e-shots/` (git-ignored).
+Names carry a per-run suffix, so `ui.mjs` can be pointed at a long-running
+server again: `NEX_URL`, `NEX_ADMIN_PASSWORD`, `HOOK_URL`, `SHOTS`.
+
+| Variable | Default | |
+|---|---|---|
+| `KEEP` | `0` | `1` keeps the stack (and prints how to remove it) |
+| `WARMUP` | `240` | Seconds of demo traffic before the browser starts (incidents need a few minutes) |
+| `NEX_E2E_PROJECT` | `nexui` | Compose project name |
+| `NEX_E2E_PORT`, `NEX_E2E_FAULT_PORT` | `18080`, `18082` | Host ports |
+| `PLAYWRIGHT_VERSION` | `1.49.1` | Playwright image and package version |
+
+All scripts clean up the containers, networks, volumes and clusters they create.
