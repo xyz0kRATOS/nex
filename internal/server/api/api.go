@@ -25,6 +25,7 @@ import (
 	"github.com/xyz0kRATOS/nex/internal/server/query"
 	"github.com/xyz0kRATOS/nex/internal/server/saved"
 	"github.com/xyz0kRATOS/nex/internal/server/slo"
+	"github.com/xyz0kRATOS/nex/internal/server/sso"
 	"github.com/xyz0kRATOS/nex/internal/server/store"
 	"github.com/xyz0kRATOS/nex/internal/server/uptime"
 )
@@ -64,10 +65,19 @@ type API struct {
 	AIRequestsPerHour int
 	// Browser describes browser monitoring setup (docs/browser.md).
 	Browser BrowserInfo
+	// SSO is OpenID Connect sign-in (docs/sso.md); nil when disabled.
+	SSO *sso.Provider
+	// PasswordLoginDisabled refuses email/password sign-in (only ever set
+	// while SSO is enabled, so admins can't be locked out).
+	PasswordLoginDisabled bool
+	// OnLogin, if set, is called after every dashboard sign-in attempt,
+	// password or SSO, successful or not (hook for an audit log).
+	OnLogin func(context.Context, LoginEvent)
 
 	limiter    *limiter
 	aiLimiter  *limiter
 	sumLimiter *limiter
+	ssoLimiter *limiter
 }
 
 // Register mounts the API on mux.
@@ -75,8 +85,12 @@ func (a *API) Register(mux *http.ServeMux) {
 	a.limiter = newLimiter(10, time.Minute)
 	a.aiLimiter = newLimiter(max(1, a.AIRequestsPerHour), time.Hour)
 	a.sumLimiter = newLimiter(1, time.Minute)
+	a.ssoLimiter = newLimiter(30, time.Minute)
 	read := a.requireRead
 	mux.HandleFunc("POST /api/v1/auth/login", a.login)
+	mux.HandleFunc("GET /api/v1/auth/providers", a.providers)
+	mux.HandleFunc("GET "+oidcLoginPath, a.oidcLogin)
+	mux.HandleFunc("GET "+oidcCallbackPath, a.oidcCallback)
 	mux.HandleFunc("POST /api/v1/auth/logout", a.logout)
 	mux.Handle("GET /api/v1/auth/me", read(http.HandlerFunc(a.me)))
 
@@ -184,6 +198,10 @@ func (a *API) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ip := a.clientKey(r)
+	if a.PasswordLoginDisabled {
+		writeErr(w, http.StatusForbidden, "password sign-in is disabled; use single sign-on")
+		return
+	}
 	if !a.limiter.allow(ip) {
 		w.Header().Set("Retry-After", "60")
 		writeErr(w, http.StatusTooManyRequests, "too many login attempts; try again in a minute")
@@ -197,6 +215,7 @@ func (a *API) login(w http.ResponseWriter, r *http.Request) {
 	u, err := a.Auth.Login(r.Context(), body.Email, body.Password)
 	if err != nil {
 		if errors.Is(err, auth.ErrInvalid) {
+			a.loginEvent(r.Context(), LoginEvent{Method: LoginPassword, Email: body.Email, Reason: "invalid email or password", Client: ip})
 			writeErr(w, http.StatusUnauthorized, "invalid email or password")
 			return
 		}
@@ -214,6 +233,7 @@ func (a *API) login(w http.ResponseWriter, r *http.Request) {
 		Name: SessionCookie, Value: secret, Path: "/", Expires: exp, HttpOnly: true,
 		SameSite: http.SameSiteLaxMode, Secure: isHTTPS(r),
 	})
+	a.loginEvent(r.Context(), LoginEvent{Method: LoginPassword, Success: true, UserID: u.ID, Email: u.Email, Role: u.Role, Client: ip})
 	writeJSON(w, http.StatusOK, u)
 }
 
