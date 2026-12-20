@@ -65,6 +65,7 @@ internal/
     api/        REST API, sessions, live tail
     auth/       tokens, users, sessions, first-run bootstrap
     incidents/  detection job, incident grouping and lifecycle, storage
+    ai/         optional Claude summaries and "ask your data" (read-only tools)
   agent/        agent wiring, self metrics, /stats
     collector/  host, docker, filetail
     hostinfo/   host identity (also from a container via /hostfs)

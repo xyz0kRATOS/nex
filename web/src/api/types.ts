@@ -221,7 +221,7 @@ export interface HealthResult {
 }
 
 export interface EvidenceLink {
-  type: "logs" | "traces" | "trace" | "metric" | "service" | "edge";
+  type: "logs" | "traces" | "trace" | "metric" | "service" | "edge" | "incident";
   label: string;
   params: Record<string, string>;
 }
@@ -290,6 +290,57 @@ export interface Incident {
     summary?: string;
   };
   updated_at: string;
+  acknowledged_at?: string;
+  acknowledged_by?: string;
+  assignee?: { id: number; email: string };
+  postmortem_url?: string;
+  resolved_by?: string;
+  held_open?: boolean;
+  ai_summary?: AISummary;
+}
+
+export interface AISummary {
+  text?: string;
+  model?: string;
+  generated_at: string;
+  error?: string;
+}
+
+export interface IncidentAction {
+  id: number;
+  incident_id: number;
+  ts: string;
+  actor: string;
+  kind: "ack" | "assign" | "unassign" | "note" | "resolve" | "reopen" | "postmortem";
+  body?: string;
+}
+
+/** GET /incidents/{id}: the incident with its action log. */
+export interface IncidentDetail extends Incident {
+  actions: IncidentAction[];
+}
+
+export interface AIInfo {
+  enabled: boolean;
+  model?: string;
+  auto_summaries: boolean;
+}
+
+export interface AskToolCall {
+  name: string;
+  input: unknown;
+  error?: string;
+  result_bytes: number;
+}
+
+export interface AskAnswer {
+  answer: string;
+  tool_calls: AskToolCall[];
+  links: EvidenceLink[];
+  steps: number;
+  tokens: number;
+  model: string;
+  stopped?: "max_steps" | "token_budget";
 }
 
 export interface IncidentListItem extends Incident {

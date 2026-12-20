@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { evidenceTarget, incidentWindow, kindLabel, signalValue } from "./incidents";
+import type { IncidentAction } from "../api/types";
+import { actionTitle, evidenceTarget, incidentWindow, kindLabel, mergeFeed, signalValue } from "./incidents";
 
 describe("evidenceTarget", () => {
   const w = { from: "1000", to: "2000" };
@@ -52,5 +53,50 @@ describe("signal formatting", () => {
     expect(signalValue("error_rate", 0.25)).toContain("%");
     expect(signalValue("latency", 420)).toContain("ms");
     expect(signalValue("throughput_drop", 5)).toBe("5/min");
+  });
+});
+
+describe("incident workflow", () => {
+  const action = (id: number, ts: string, kind: IncidentAction["kind"], body?: string): IncidentAction => ({
+    id,
+    incident_id: 1,
+    ts,
+    actor: "ann@x.io",
+    kind,
+    body,
+  });
+  it("merges detected events and actions in time order", () => {
+    const feed = mergeFeed(
+      [
+        { ts: 100, kind: "anomaly", title: "a" },
+        { ts: 300, kind: "recovery", title: "r" },
+      ],
+      [
+        action(1, new Date(200_000).toISOString(), "ack"),
+        action(2, new Date(300_000).toISOString(), "resolve"),
+      ],
+    );
+    expect(feed.map((f) => (f.kind === "entry" ? f.entry.title : f.action.kind))).toEqual([
+      "a",
+      "ack",
+      "r",
+      "resolve",
+    ]);
+    expect(feed[1]!.ts).toBe(200);
+  });
+  it("titles actions", () => {
+    expect(actionTitle(action(1, "", "ack"))).toBe("Acknowledged by ann@x.io");
+    expect(actionTitle(action(1, "", "assign", "bob@x.io"))).toBe("Assigned to bob@x.io by ann@x.io");
+    expect(actionTitle(action(1, "", "unassign", "bob@x.io"))).toBe("Unassigned bob@x.io by ann@x.io");
+    expect(actionTitle(action(1, "", "postmortem", "https://x"))).toBe("Postmortem linked by ann@x.io");
+    expect(actionTitle(action(1, "", "postmortem"))).toBe("Postmortem unlinked by ann@x.io");
+    expect(actionTitle(action(1, "", "reopen"))).toBe("Reopened by ann@x.io");
+  });
+  it("links to incidents", () => {
+    expect(evidenceTarget({ type: "incident", label: "", params: { id: "7" } })).toEqual({
+      to: "/incidents/$id",
+      params: { id: "7" },
+      search: {},
+    });
   });
 });

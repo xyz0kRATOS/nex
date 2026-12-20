@@ -63,10 +63,50 @@ container's view instead.
 - The first-start admin password, if generated, appears once in the server
   log. Change it with `nexctl user passwd --email admin@localhost`.
 
+## Incident actions
+
+- Changing an incident (acknowledge, assign, notes, postmortem link, AI
+  summary regeneration) needs a dashboard session; API tokens are read-only.
+  Resolving and reopening by hand is limited to admins. The actor recorded in
+  the timeline is the signed-in user, never a client-supplied name.
+- These writes require `Content-Type: application/json` (CSRF protection, as
+  for login).
+- Notes are stored as plain text and rendered as text (a small markdown subset
+  without HTML). Postmortem links must be absolute `http`/`https` URLs, so a
+  stored link can't become `javascript:`.
+
+## AI features (optional)
+
+Off by default (`server.ai.enabled: false`). When you enable them:
+
+- **Incident data is sent to Anthropic's API**: service and operation names,
+  signal details, the rule-based analysis and timeline, log message templates
+  and error messages, span names and status messages of an example trace, and
+  for "Ask" the user's question plus whatever the model looks up through its
+  read-only tools (service metrics, log lines, traces, events, incidents).
+  Don't enable it if that data must not leave your network, or scrub secrets
+  from logs first. See [AI features](ai.md).
+- The API key (`server.ai.api_key`, preferably `NEX_SERVER_AI_API_KEY`) is
+  redacted from `config print` and never logged. Error messages shown or
+  logged contain only the HTTP status, never request or response bodies.
+- Telemetry is untrusted input for the model (it can contain text written by
+  anyone who can make your services log). It is passed as data inside tags
+  with instructions not to follow it, and the model's tools are read-only:
+  nothing the model says can change data, acknowledge or resolve anything.
+- Model output is rendered as text (the same markdown subset as notes): it
+  can't inject HTML or script into the dashboard.
+- Cost and load are bounded: per-request timeouts and output caps, at most
+  `ask_max_steps` model requests and `ask_token_budget` tokens per question,
+  bounded tool results, `user_requests_per_hour` per user or token, one
+  summary regeneration per incident per minute, and background summaries at
+  most every 5 minutes per open incident. Summaries run off the detection
+  loop, so a slow or failing API never delays detection.
+
 ## Secrets
 
-- The agent's ingest token (`agent.server.token`) and a configured bootstrap
-  admin password are redacted from `config print` and never logged. (Only a
+- The agent's ingest token (`agent.server.token`), a configured bootstrap
+  admin password and the Anthropic API key (`server.ai.api_key`) are redacted
+  from `config print` and never logged. (Only a
   *generated* first-start password is printed, once, so you can log in.)
 - Prefer environment variables (from an uncommitted `.env`) over writing
   secrets into `nex.yaml`.

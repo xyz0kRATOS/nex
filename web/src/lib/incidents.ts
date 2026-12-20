@@ -1,4 +1,4 @@
-import type { EvidenceLink, Incident } from "../api/types";
+import type { EvidenceLink, Incident, IncidentAction, TimelineEntry } from "../api/types";
 import { fmtMs, fmtNum, fmtPctAuto } from "./format";
 
 export interface RouteTarget {
@@ -28,6 +28,8 @@ export function evidenceTarget(l: EvidenceLink): RouteTarget {
       return { to: "/services/$name", params: { name: p.name ?? "" }, search: range };
     case "edge":
       return { to: "/dependencies", params: {}, search: { ...range, parent: p.parent, child: p.child } };
+    case "incident":
+      return { to: "/incidents/$id", params: { id: p.id ?? "" }, search: {} };
   }
 }
 
@@ -78,5 +80,42 @@ export function signalValue(kind: string, v: number): string {
       return `${fmtNum(v)}/min`;
     default:
       return fmtNum(v);
+  }
+}
+
+/** One row of the incident timeline: a detected event or a person's action. */
+export type FeedItem =
+  | { ts: number; kind: "entry"; entry: TimelineEntry }
+  | { ts: number; kind: "action"; action: IncidentAction };
+
+/** Merges the analysis timeline with the action log, in time order (detected events first on ties). */
+export function mergeFeed(timeline: TimelineEntry[], actions: IncidentAction[]): FeedItem[] {
+  const items: FeedItem[] = [
+    ...timeline.map((entry) => ({ ts: entry.ts, kind: "entry" as const, entry })),
+    ...actions.map((action) => ({ ts: Date.parse(action.ts) / 1000, kind: "action" as const, action })),
+  ];
+  return items
+    .map((it, i) => ({ it, i }))
+    .sort((a, b) => a.it.ts - b.it.ts || a.i - b.i)
+    .map((x) => x.it);
+}
+
+/** Headline for an action in the timeline. */
+export function actionTitle(a: IncidentAction): string {
+  switch (a.kind) {
+    case "ack":
+      return `Acknowledged by ${a.actor}`;
+    case "assign":
+      return `Assigned to ${a.body ?? "?"} by ${a.actor}`;
+    case "unassign":
+      return `Unassigned ${a.body ?? ""} by ${a.actor}`.replace("  ", " ");
+    case "note":
+      return `Note from ${a.actor}`;
+    case "resolve":
+      return `Resolved by ${a.actor}`;
+    case "reopen":
+      return `Reopened by ${a.actor}`;
+    case "postmortem":
+      return a.body ? `Postmortem linked by ${a.actor}` : `Postmortem unlinked by ${a.actor}`;
   }
 }
