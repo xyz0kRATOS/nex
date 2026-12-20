@@ -277,7 +277,16 @@ func (p *Provider) policy(issuer, sub string, claims map[string]any) (auth.OIDCI
 	if at <= 0 || at == len(email)-1 {
 		return auth.OIDCIdentity{}, fail("claim %q is not an email address", c.EmailClaim)
 	}
+	// email_verified vouches for the "email" claim only. With another
+	// email_claim (preferred_username, upn...) the value counts as verified
+	// only when it is that same verified email: otherwise a user with a
+	// verified email and a username they chose, like "admin@localhost",
+	// would pass require_email_verified and could be linked by email.
 	verified := boolClaim(claims["email_verified"])
+	if c.EmailClaim != "email" {
+		other, _ := claims["email"].(string)
+		verified = verified && strings.EqualFold(strings.TrimSpace(other), email)
+	}
 	if c.RequireEmailVerified && !verified {
 		return auth.OIDCIdentity{}, fail("email %s is not verified", email)
 	}

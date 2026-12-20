@@ -115,6 +115,36 @@ func TestFinish(t *testing.T) {
 	}
 }
 
+func TestEmailVerifiedOnlyVouchesForEmailClaim(t *testing.T) {
+	p := &Provider{cfg: config.Default().Server.Auth.OIDC}
+	p.cfg.EmailClaim = "preferred_username"
+	p.cfg.RequireEmailVerified = false
+	for _, tc := range []struct {
+		name     string
+		claims   map[string]any
+		verified bool
+	}{
+		// A verified email says nothing about a username the user may pick.
+		{"other value", map[string]any{"preferred_username": "admin@localhost", "email": "eve@example.com", "email_verified": true}, false},
+		{"same value", map[string]any{"preferred_username": "Ann@Example.com", "email": "ann@example.com", "email_verified": true}, true},
+		{"no email claim", map[string]any{"preferred_username": "ann@example.com", "email_verified": true}, false},
+		{"unverified", map[string]any{"preferred_username": "ann@example.com", "email": "ann@example.com"}, false},
+	} {
+		id, err := p.policy("https://idp", "u1", tc.claims)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		if id.EmailVerified != tc.verified {
+			t.Errorf("%s: verified = %v, want %v", tc.name, id.EmailVerified, tc.verified)
+		}
+	}
+	// So require_email_verified refuses it too.
+	p.cfg.RequireEmailVerified = true
+	if _, err := p.policy("https://idp", "u1", map[string]any{"preferred_username": "admin@localhost", "email": "eve@example.com", "email_verified": true}); err == nil {
+		t.Fatal("unrelated verified email accepted for preferred_username")
+	}
+}
+
 func TestDiscoveryFailureIsRetriedLater(t *testing.T) {
 	p, idp := testProvider(t, nil)
 	idp.Server.Close()

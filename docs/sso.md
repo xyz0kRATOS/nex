@@ -36,6 +36,10 @@ can't be used to probe the policy.
 Restarting nex-server invalidates sign-ins in progress (the cookie key is
 per process); users just click the button again.
 
+**Sign out** ends the nex session only, not the session at the provider: the
+next click on **Sign in with ...** usually goes straight through without a
+password prompt. Sign out at the provider too on a shared computer.
+
 ## Configuration
 
 ```yaml
@@ -64,7 +68,7 @@ server:
 | `display_name` | `SSO` | Button label: "Sign in with &lt;display_name&gt;". |
 | `allowed_email_domains` | `[]` | Only admit emails in these domains (exact match, lower case; `example.com` does not admit `x.example.com`). Empty: any. |
 | `require_email_verified` | `true` | Refuse identities whose `email_verified` claim isn't `true`. |
-| `email_claim` | `email` | ID token claim holding the email (e.g. `preferred_username` for Entra ID). |
+| `email_claim` | `email` | ID token claim holding the email (e.g. `preferred_username` for Entra ID). `email_verified` only vouches for the `email` claim: with another claim, the identity counts as verified only if that claim equals a verified `email`, so you usually need `require_email_verified: false` too. |
 | `groups_claim` | `groups` | ID token claim listing groups or roles. |
 | `admin_groups` | `[]` | Members of any of these groups become admins, everyone else gets `default_role`. When set, the role is re-synced at every SSO sign-in (removing someone from the group demotes them at their next sign-in). Empty: new accounts get `default_role` and roles are then managed in nex. |
 | `default_role` | `viewer` | `viewer` or `admin`. |
@@ -83,9 +87,27 @@ on the host that served the login button and must come back on the callback.
 If people browse to `http://localhost:8080` while the callback is
 `https://nex.example.com/...`, every sign-in fails with a state error.
 
+The issuer URL must also be the same for the browser and for nex-server: the
+browser is sent to the authorization endpoint from the discovery document,
+nex-server fetches discovery, keys and tokens itself, and the issuer inside
+the ID token must equal `issuer`. Use a name both can resolve, typically the
+provider's public DNS name. Watch out with containers: `http://localhost:...`
+is allowed for testing, but inside the nex-server container `localhost` is
+the container itself, so a provider running elsewhere on your machine needs a
+name that both the browser and the container reach (and then `https`).
+
+A provider with a certificate from a private CA: give nex-server a PEM bundle
+that includes the CA with `SSL_CERT_FILE` (Linux, including the container
+image; e.g. mount it and set `SSL_CERT_FILE=/certs/ca.pem`). Better, append
+your CA to a copy of the system bundle, so public endpoints such as Slack
+webhooks keep working whatever the platform does with the variable. On
+Windows and macOS, add the CA to the system trust store instead.
+
 Behind a reverse proxy, forward `X-Forwarded-Proto: https` so the cookies are
 `Secure`, and list the proxy in `server.http.trusted_proxies` so rate
-limiting sees client addresses.
+limiting sees client addresses. SSO callbacks share the password login's
+limit (10 a minute per client address), so without `trusted_proxies` every
+user behind the proxy shares one budget.
 
 ## Accounts
 
@@ -183,7 +205,8 @@ oidc:
 
 Use the tenant-specific issuer: the `common` and `organizations` endpoints
 publish a templated issuer that does not validate. Entra doesn't send
-`email_verified`, so `require_email_verified: false` is needed; that is
+`email_verified` (and it would not vouch for `preferred_username` anyway),
+so `require_email_verified: false` is needed; that is
 acceptable with a single-tenant app (only your directory's accounts can sign
 in), but keep `link_by_email` off, since the `email` claim is editable by
 users in some tenants. Users in more than 200 groups get a "groups overage"
@@ -209,9 +232,14 @@ oidc:
 ### Keycloak
 
 In your realm: Clients, Create client, OpenID Connect, client authentication
-on, standard flow on, valid redirect URI the callback above. Add a "Group
-Membership" mapper to the client's dedicated scope with token claim name
-`groups`, "Full group path" off, "Add to ID token" on.
+on, standard flow on, valid redirect URI the callback above. Copy the secret
+from the client's Credentials tab. Optionally, under Advanced, set "Proof Key
+for Code Exchange Code Challenge Method" to S256 (nex always sends PKCE).
+Then in the client's Client scopes tab, open `nex-dedicated`, Configure a new
+mapper, "Group Membership": token claim name `groups`, "Full group path" off,
+"Add to ID token" on. With "Full group path" on (the default in recent
+Keycloak versions) groups arrive as `/nex-admins`, and `admin_groups` must
+say so.
 
 ```yaml
 oidc:
@@ -246,7 +274,12 @@ The issuer is the application's slug URL, with the trailing slash.
 
 ## Audit
 
-Every sign-in attempt, password or SSO, successful or not, is passed to an
-optional `OnLogin` hook of the API (`api.LoginEvent`: method, success, user,
-email, role, reason, client address), for an audit log. Failed SSO
-sign-ins are also logged at `warn`, successful ones at `info`.
+Every SSO sign-in attempt is recorded in the [audit log](admin.md#audit-log)
+as `auth.login` with `"method": "oidc"` in the details: successes with the
+account as actor, failures with the email tried (when the provider got that
+far) and the reason, e.g. `sso: email carol@example.com is not verified`.
+Find them on **Admin, Audit log** (action `auth.login`, outcome `failure`).
+Like password attempts, attempts refused by the rate limit are not recorded.
+The server log has the same: `sso sign-in failed` at `warn` (`error` for
+internal errors such as a database failure) and `sso sign-in`
+at `info`.

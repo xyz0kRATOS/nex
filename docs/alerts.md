@@ -25,7 +25,8 @@ never arrives after its "resolved". Every outcome (sent, failed, silenced,
 dropped) is kept in the notification log for 30 days.
 
 Set `server.http.public_url` (e.g. `https://nex.example.com`) so
-notifications link to the incident, the alert or the uptime check.
+notifications link to the incident, the uptime check, or (for alert rules
+and test notifications) the **Alerts** page. Without it they carry no link.
 
 ## Channels
 
@@ -74,8 +75,8 @@ POST /your/endpoint
 Content-Type: application/json
 User-Agent: nex/<version>
 X-Nex-Event: rule.firing
-X-Nex-Timestamp: 1772366400
-X-Nex-Signature: sha256=5d41402abc4b2a76b9719d911017c592...
+X-Nex-Timestamp: 1772366400                        (only with a secret)
+X-Nex-Signature: sha256=5d41402abc4b2a76b9719d911017c592...   (only with a secret)
 
 {
   "version": 1,
@@ -97,7 +98,9 @@ X-Nex-Signature: sha256=5d41402abc4b2a76b9719d911017c592...
 With a `secret`, verify the request by computing
 `HMAC-SHA256(secret, X-Nex-Timestamp + "." + raw body)`, hex-encoding it,
 comparing it with the part after `sha256=` in constant time, and rejecting
-timestamps more than a few minutes old (replays). For example, in Python:
+timestamps more than a few minutes old (replays). Use the raw request body
+as received, before any JSON parsing. For example, in Python, with `secret`
+as bytes (`b"..."`) and `body` the raw bytes:
 
 ```python
 expected = hmac.new(secret, f"{ts}.".encode() + body, hashlib.sha256).hexdigest()

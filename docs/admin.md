@@ -53,7 +53,7 @@ nex records:
 
 | Action | When |
 |---|---|
-| `auth.login` | Every sign-in, successful or not. A failure records the email that was tried (never a password) as an anonymous actor. Attempts refused by the login rate limit are not recorded. |
+| `auth.login` | Every sign-in, password or single sign-on (`"method": "oidc"` in the details), successful or not, including password attempts refused because `password_login` is off. A failure records the email that was tried (never a password) as an anonymous actor, and the reason. Attempts refused by the login rate limit are not recorded. |
 | `auth.logout` | Signing out. |
 | `user.create`, `user.delete`, `user.role`, `user.password_reset`, `user.sessions_revoke` | User changes, from the dashboard or nexctl, including refused ones (for example demoting the last admin), with the reason. |
 | `token.create`, `token.revoke`, `token.rates` | Token changes. The token's name, kind and prefix are recorded, never its secret. |
