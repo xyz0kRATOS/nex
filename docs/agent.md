@@ -292,6 +292,23 @@ Mounting `/` at `/hostfs` lets the agent report the host's metrics, hostname
 and machine ID instead of its own container's. Set `NEX_HOSTNAME` to override
 the reported host name.
 
+The agent connects with TLS by default, but the server started by the bundled
+`compose.yaml` serves OTLP/gRPC on 4317 in **plaintext** (the `tls` profile's
+Caddy only fronts the dashboard port). Pick one:
+
+- **Give the server a certificate** (`server.http.tls.cert_file`/`key_file`,
+  used for both HTTP and gRPC; see [security](security.md)). If it is
+  self-signed or from a private CA, mount the CA into the agent and set
+  `NEX_AGENT_SERVER_CA_FILE`.
+- **Plaintext over a private network or VPN** (WireGuard, Tailscale, a VPC):
+  add `-e NEX_AGENT_SERVER_INSECURE=true`. The ingest token then travels
+  unencrypted, so never do this across the internet.
+
+Otherwise the agent keeps retrying with
+`tls: first record does not look like a TLS handshake`, which appears in its
+log and in `/stats` (`last_error`). Data waits in the spool and is sent once
+the connection works.
+
 ### On Kubernetes
 
 Run the agent as a DaemonSet with the Helm chart or the plain manifests; see
@@ -305,7 +322,8 @@ nex-agent --config /etc/nex/nex.yaml
 ```
 
 The agent needs read access to the Docker socket (root or the `docker` group)
-and to any log files it tails.
+and to any log files it tails. To run it as a hardened systemd service, see
+[linux.md](linux.md).
 
 ### On Windows
 

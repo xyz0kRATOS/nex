@@ -30,6 +30,10 @@ OTEL_EXPORTER_OTLP_INSECURE=true                    # plaintext to the local age
 The agent adds host attributes and the ingest token, batches and buffers, so
 the app needs no nex-specific configuration.
 
+On the host that also runs nex-server, the server owns port 4317, so the agent's
+receiver is moved (to `127.0.0.1:14317` in [linux.md](linux.md)); use that port
+there.
+
 To send straight to the server instead (no agent), point the SDK at
 `https://nex.example.com` (443 behind the compose `tls` profile, which takes
 both OTLP/gRPC and OTLP/HTTP; `:4317` for gRPC when the server has its own
@@ -45,7 +49,7 @@ OTEL_EXPORTER_OTLP_HEADERS="authorization=Bearer nexi_…"
 |---|---|---|
 | Go | `go.opentelemetry.io/otel`, `.../sdk`, `.../exporters/otlp/otlptrace/otlptracegrpc`, `go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp` | See `demo/main.go` for a complete minimal example. |
 | Node.js | `@opentelemetry/sdk-node`, `@opentelemetry/auto-instrumentations-node` | `node --require @opentelemetry/auto-instrumentations-node/register app.js` |
-| Python | `opentelemetry-distro`, `opentelemetry-exporter-otlp` | `opentelemetry-instrument python app.py` |
+| Python | `opentelemetry-distro`, `opentelemetry-exporter-otlp` | Run `opentelemetry-bootstrap -a install` once after `pip install` (it adds the instrumentation for the libraries you use, e.g. Flask; without it no spans are created), then `opentelemetry-instrument python app.py` |
 | Java | OpenTelemetry Java agent | `java -javaagent:opentelemetry-javaagent.jar -jar app.jar` |
 | .NET | `OpenTelemetry.Extensions.Hosting`, `OpenTelemetry.Exporter.OpenTelemetryProtocol` | |
 

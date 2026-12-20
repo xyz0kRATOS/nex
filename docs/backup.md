@@ -41,7 +41,9 @@ nexctl backup --server http://127.0.0.1:8080 --out - | ssh backup-host 'cat > ne
 
 `nexctl` checks every file's SHA-256 against the manifest as it downloads and
 only keeps the file (written as `FILE.tmp`, renamed at the end) if the archive
-is complete and intact. Options:
+is complete and intact. It verifies an `https://` server against the system
+CA store; for a self-signed or private-CA certificate set
+`SSL_CERT_FILE=/etc/nex/ca.pem`. Options:
 
 | Flag | Meaning |
 |---|---|
@@ -128,6 +130,10 @@ nex-server restore --config /etc/nex/nex.yaml --from nex-2026-12-20.tar.gz
 systemctl start nex-server
 ```
 
+Run as root (or as the server's user): when root restores into a data
+directory owned by another user, such as `nex` with the
+[systemd units](linux.md), the restored files are given that owner.
+
 What it does:
 
 1. Refuses a data directory that already holds data, unless `--force`. With
@@ -160,13 +166,29 @@ cat > /tmp/nex-drill/nex.yaml <<'EOF'
 server:
   data_dir: /tmp/nex-drill/data
   http: {listen: "127.0.0.1:18080"}
-  otlp: {grpc_listen: "127.0.0.1:14317"}
+  otlp: {grpc_listen: "127.0.0.1:24317"}
   alerts: {enabled: false}   # don't send notifications from the copy
 EOF
 nex-server restore --config /tmp/nex-drill/nex.yaml --from nex.tar.gz
 nex-server --config /tmp/nex-drill/nex.yaml &
 # sign in at http://127.0.0.1:18080 with your usual account and check the data
 ```
+
+## Upgrading
+
+Take a backup, then replace the server and restart it: schema migrations run
+at startup, and data, users and tokens are kept. Upgrade the server before
+the agents.
+
+- **Docker Compose:** `git pull` (or set `NEX_VERSION` in `.env` to the new
+  release), then `docker compose up -d --build --wait`.
+- **systemd:** install the new binaries and `systemctl restart nex-server`
+  ([linux.md](linux.md#upgrade)).
+- **Kubernetes:** `helm upgrade` with the new chart or image tag.
+
+To go back, stop the new version and restore the backup taken before the
+upgrade with the old binary (`--force`). Don't point an older nex-server at
+a data directory a newer one has migrated: migrations are one-way.
 
 ## What is not in a backup
 
@@ -201,7 +223,8 @@ Description=nex backup
 Type=oneshot
 User=nex
 Environment=NEX_SERVER_URL=http://127.0.0.1:8080
-EnvironmentFile=/etc/nex/backup.env   # NEX_BACKUP_TOKEN=nexk_...
+# Holds NEX_BACKUP_TOKEN=nexk_... (mode 0600: systemd reads it as root).
+EnvironmentFile=/etc/nex/backup.env
 ExecStart=/bin/sh -c 'nexctl backup --out /srv/backups/nex-$(date +%%F).tar.gz'
 ```
 

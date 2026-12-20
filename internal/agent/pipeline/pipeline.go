@@ -385,14 +385,23 @@ func (p *Pipeline) sender(ctx context.Context) {
 			return false
 		}
 	}
+	// While an outage lasts, repeat the warning with the current error at
+	// most once a minute: the cause often changes (an unreachable address,
+	// then a TLS or token error) and only the first one would be logged.
+	var lastWarn time.Time
 	fail := func(sig Signal, err error) {
 		p.failures.Add(1)
 		p.lastErr.Store(err.Error())
 		if backoff == 0 {
 			backoff = p.cfg.MinBackoff
+			lastWarn = time.Now()
 			p.log.Warn("export failed; buffering to disk and retrying", "signal", sig, "err", err)
 		} else {
 			backoff = min(backoff*2, p.cfg.MaxBackoff)
+			if time.Since(lastWarn) >= time.Minute {
+				lastWarn = time.Now()
+				p.log.Warn("export still failing; buffering to disk and retrying", "signal", sig, "err", err)
+			}
 		}
 	}
 	succeed := func(sig Signal, items int) {

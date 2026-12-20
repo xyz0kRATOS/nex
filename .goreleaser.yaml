@@ -51,7 +51,7 @@ archives:
     ids: [nex-server]
     name_template: "nex-server_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
     formats: [tar.gz]
-    files: [LICENSE, README.md]
+    files: [LICENSE, README.md, configs/nex.example.yaml, deploy/systemd/nex-server.service]
   - id: nex-agent
     ids: [nex-agent]
     name_template: "nex-agent_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
@@ -59,7 +59,7 @@ archives:
     format_overrides:
       - goos: windows
         formats: [zip]
-    files: [LICENSE, README.md]
+    files: [LICENSE, README.md, configs/nex.example.yaml, deploy/systemd/nex-agent.service]
   - id: nexctl
     ids: [nexctl]
     name_template: "nexctl_{{ .Version }}_{{ .Os }}_{{ .Arch }}"

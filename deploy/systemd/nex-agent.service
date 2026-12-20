@@ -1,0 +1,56 @@
+# nex-agent as a systemd service. Install: docs/linux.md.
+#
+# It runs as the unprivileged nex-agent user. To collect Docker containers,
+# add it to the docker group (root-equivalent, see docs/security.md):
+#   usermod -aG docker nex-agent
+# Log files it tails must be readable by nex-agent (group adm covers most of
+# /var/log on Debian and Ubuntu).
+[Unit]
+Description=nex observability agent
+Documentation=https://github.com/xyz0kRATOS/nex/blob/main/docs/linux.md
+Wants=network-online.target
+After=network-online.target docker.service
+
+[Service]
+Type=simple
+User=nex-agent
+Group=nex-agent
+ExecStart=/usr/local/bin/nex-agent --config /etc/nex/nex.yaml
+# Optional: NEX_* overrides and secrets (e.g. NEX_AGENT_SERVER_TOKEN).
+EnvironmentFile=-/etc/nex/agent.env
+Restart=always
+RestartSec=5s
+TimeoutStopSec=30s
+
+# /var/lib/nex-agent: disk spool and file-tail checkpoints.
+StateDirectory=nex-agent
+StateDirectoryMode=0700
+UMask=0077
+
+# Hardening. The agent reads /proc, /sys, mount points (for filesystem
+# usage) and log files, so the filesystem stays visible but read-only.
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=yes
+ProtectHostname=yes
+ProtectClock=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RemoveIPC=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+
+[Install]
+WantedBy=multi-user.target
