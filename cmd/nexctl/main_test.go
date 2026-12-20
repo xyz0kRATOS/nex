@@ -93,3 +93,49 @@ func TestBrowserToken(t *testing.T) {
 		t.Errorf("rejected commands created tokens:\n%s", list)
 	}
 }
+
+func TestAuditList(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("USER", "ops")
+	code, secret, _ := ctl(t, "--data-dir", dir, "token", "create", "--kind", "ingest", "--name", "web-1", "--rate", "logs=10")
+	if code != 0 {
+		t.Fatal("token create")
+	}
+	if code, _, _ := ctl(t, "--data-dir", dir, "token", "update", "1", "--rate", "spans=5"); code != 0 {
+		t.Fatal("token update")
+	}
+	if code, _, _ := ctl(t, "--data-dir", dir, "token", "revoke", "1"); code != 0 {
+		t.Fatal("token revoke")
+	}
+	code, pw, _ := ctl(t, "--data-dir", dir, "user", "create", "--email", "dev@example.com")
+	if code != 0 {
+		t.Fatal("user create")
+	}
+	if code, _, _ := ctl(t, "--data-dir", dir, "user", "passwd", "--email", "dev@example.com", "--password", "another long password"); code != 0 {
+		t.Fatal("passwd")
+	}
+
+	code, out, _ := ctl(t, "--data-dir", dir, "audit", "list")
+	if code != 0 {
+		t.Fatalf("audit list: %d", code)
+	}
+	for _, s := range []string{"token.create", "token.rates", "token.revoke", "user.create", "user.password_reset", "nexctl (ops)", "dev@example.com", secret[:9]} {
+		if !strings.Contains(out, s) {
+			t.Errorf("audit list lacks %q:\n%s", s, out)
+		}
+	}
+	for _, s := range []string{strings.TrimSpace(secret), strings.TrimSpace(pw), "another long password"} {
+		if strings.Contains(out, s) {
+			t.Errorf("secret %q in audit list:\n%s", s, out)
+		}
+	}
+	if _, out, _ := ctl(t, "--data-dir", dir, "audit", "list", "--action", "user", "--since", "1h"); strings.Contains(out, "token.") || !strings.Contains(out, "user.create") {
+		t.Errorf("filtered list:\n%s", out)
+	}
+	if _, out, errs := ctl(t, "--data-dir", dir, "audit", "list", "--limit", "2"); strings.Count(out, "\n") != 3 || !strings.Contains(errs, "more entries") {
+		t.Errorf("limit: %q %q", out, errs)
+	}
+	if code, _, _ := ctl(t, "--data-dir", dir, "audit", "list", "--since", "last tuesday"); code != 1 {
+		t.Error("bad --since accepted")
+	}
+}
