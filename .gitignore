@@ -37,3 +37,6 @@ Thumbs.db
 # local Claude Code launch configs
 /.claude/
 /web/*.tsbuildinfo
+
+# Local compose overrides (docs/deploy.md)
+/compose.override.yaml
