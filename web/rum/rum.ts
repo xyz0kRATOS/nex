@@ -280,8 +280,15 @@ export function start(w: Win, o: Options): Rum | undefined {
     vitals.reset();
     const v = (view = newView()),
       t0 = Date.now();
-    let painted = t0;
-    w.requestAnimationFrame?.(() => setTimeout(() => (painted = Date.now())));
+    // A flag, not painted !== t0: the paint can land in the same millisecond.
+    let painted = t0,
+      didPaint = false;
+    w.requestAnimationFrame?.(() =>
+      setTimeout(() => {
+        painted = Date.now();
+        didPaint = true;
+      }),
+    );
     // The soft navigation ends when the network has been quiet for 100 ms
     // after the next paint (at most 10 s).
     const finish = () => {
@@ -305,7 +312,7 @@ export function start(w: Win, o: Options): Rum | undefined {
       if (endRoute !== finish) return; // sent early: the page was hidden
       const now = Date.now();
       if (view === v && pending > 0 && now - t0 < 10_000) return void setTimeout(check, 50);
-      if (view === v && (now - lastActivity < 100 || painted === t0) && now - t0 < 10_000)
+      if (view === v && (now - lastActivity < 100 || !didPaint) && now - t0 < 10_000)
         return void setTimeout(check, 50);
       finish();
     };

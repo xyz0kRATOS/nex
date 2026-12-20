@@ -440,6 +440,21 @@ describe("start", () => {
     expect(pages[1]?.trace).toBe(second.split("-")[1]);
   });
 
+  it("ends a route view whose paint lands in the same millisecond", async () => {
+    const a = fakeWindow("/");
+    // Nothing to repaint: the frame callback runs at once, so the paint is
+    // recorded at the route change's own timestamp.
+    (a.w as unknown as { requestAnimationFrame: (cb: () => void) => void }).requestAnimationFrame = (cb) =>
+      cb();
+    const rum = start(a.w, opts)!;
+    a.w.history.pushState({}, "", "/orders/123");
+    await vi.advanceTimersByTimeAsync(500); // well under the 10 s cap
+    rum.flush();
+    await vi.runOnlyPendingTimersAsync();
+    const routes = events(a.beacons).filter((e) => e.t === "page" && e.nav === "route_change");
+    expect(routes).toHaveLength(1);
+  });
+
   it("reports a route view still loading when the page is hidden", async () => {
     const a = fakeWindow("/");
     const rum = start(a.w, opts)!;
