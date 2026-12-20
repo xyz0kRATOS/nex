@@ -73,6 +73,7 @@ func (c *Config) ValidateServer() error {
 		}
 	}
 	errs = append(errs, s.AI.validate())
+	errs = append(errs, s.Prometheus.validate())
 	if s.Auth.SessionTTL.Std() < 5*time.Minute {
 		errs = append(errs, errors.New("server.auth.session_ttl: must be at least 5m"))
 	}
@@ -137,6 +138,26 @@ func checkTLS(field string, t TLSConfig) error {
 		return fmt.Errorf("%s: cert_file and key_file must be set together", field)
 	}
 	return nil
+}
+
+func (p PrometheusConfig) validate() error {
+	var errs []error
+	if t := p.Timeout.Std(); t < time.Second || t > 10*time.Minute {
+		errs = append(errs, errors.New("server.prometheus.timeout: must be between 1s and 10m"))
+	}
+	if p.MaxSeries < 1 || p.MaxSeries > 100000 {
+		errs = append(errs, errors.New("server.prometheus.max_series: must be between 1 and 100000"))
+	}
+	if p.MaxPoints < 100 || p.MaxPoints > 100000 {
+		errs = append(errs, errors.New("server.prometheus.max_points: must be between 100 and 100000"))
+	}
+	if p.MaxSamples < 10000 || p.MaxSamples > 500000000 {
+		errs = append(errs, errors.New("server.prometheus.max_samples: must be between 10000 and 500000000"))
+	}
+	if p.MaxConcurrent < 1 || p.MaxConcurrent > 64 {
+		errs = append(errs, errors.New("server.prometheus.max_concurrent: must be between 1 and 64"))
+	}
+	return errors.Join(errs...)
 }
 
 func (a AIConfig) validate() error {

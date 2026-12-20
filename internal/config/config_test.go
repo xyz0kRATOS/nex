@@ -137,11 +137,13 @@ func TestValidationErrors(t *testing.T) {
 	c.Server.HTTP.Listen = "8080"
 	c.Server.Retention.Metrics1m = Duration(time.Hour)
 	c.Server.HTTP.TLS.CertFile = "cert.pem"
+	c.Server.Prometheus.MaxSeries = 0
+	c.Server.Prometheus.Timeout = 0
 	err := c.ValidateServer()
 	if err == nil {
 		t.Fatal("expected errors")
 	}
-	for _, want := range []string{"log.level", "server.http.listen", "metrics_raw <= metrics_1m", "cert_file and key_file"} {
+	for _, want := range []string{"log.level", "server.http.listen", "metrics_raw <= metrics_1m", "cert_file and key_file", "prometheus.max_series", "prometheus.timeout"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("missing %q in: %v", want, err)
 		}

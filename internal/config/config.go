@@ -45,6 +45,24 @@ type ServerConfig struct {
 	Auth      AuthConfig      `yaml:"auth"`
 	Incidents IncidentsConfig `yaml:"incidents"`
 	AI        AIConfig        `yaml:"ai"`
+	// Prometheus is the Prometheus-compatible query API (docs/grafana.md).
+	Prometheus PrometheusConfig `yaml:"prometheus"`
+}
+
+// PrometheusConfig controls the Prometheus-compatible query API served under
+// /prometheus/api/v1 (for Grafana's Prometheus data source).
+type PrometheusConfig struct {
+	Enabled bool `yaml:"enabled"`
+	// Timeout bounds one query's evaluation.
+	Timeout Duration `yaml:"timeout"`
+	// MaxSeries caps the series one query selects.
+	MaxSeries int `yaml:"max_series"`
+	// MaxPoints caps the steps per series of a range query.
+	MaxPoints int `yaml:"max_points"`
+	// MaxSamples caps samples loaded plus points computed by one query.
+	MaxSamples int `yaml:"max_samples"`
+	// MaxConcurrent caps queries evaluated at once; others wait.
+	MaxConcurrent int `yaml:"max_concurrent"`
 }
 
 // AIConfig enables the optional Claude-powered features: incident summaries
@@ -249,6 +267,10 @@ func Default() Config {
 			AI: AIConfig{
 				Model: "claude-opus-5-5", Effort: "medium", Timeout: Duration(90 * time.Second), MaxTokens: 8192,
 				AutoSummaries: true, AskMaxSteps: 8, AskTokenBudget: 200000, UserRequestsPerHour: 30,
+			},
+			Prometheus: PrometheusConfig{
+				Enabled: true, Timeout: Duration(30 * time.Second),
+				MaxSeries: 500, MaxPoints: 11000, MaxSamples: 5000000, MaxConcurrent: 4,
 			},
 		},
 		Agent: AgentConfig{

@@ -36,6 +36,7 @@ import (
 	"github.com/xyz0kRATOS/nex/internal/server/incidents"
 	"github.com/xyz0kRATOS/nex/internal/server/ingest"
 	"github.com/xyz0kRATOS/nex/internal/server/logmetric"
+	"github.com/xyz0kRATOS/nex/internal/server/promapi"
 	"github.com/xyz0kRATOS/nex/internal/server/query"
 	"github.com/xyz0kRATOS/nex/internal/server/saved"
 	"github.com/xyz0kRATOS/nex/internal/server/slo"
@@ -204,6 +205,11 @@ func Run(ctx context.Context, l config.Loaded, log *slog.Logger) error {
 		Log: log.With("component", "api"), TrustedProxies: proxies,
 		IncidentMgr: incMgr, AI: aiInfo, Summarizer: summarizer, Asker: asker, AIRequestsPerHour: cfg.AI.UserRequestsPerHour,
 	}).Register(mux)
+	if pc := cfg.Prometheus; pc.Enabled {
+		promapi.New(st, au, promapi.Retention{Raw: cfg.Retention.MetricsRaw.Std(), OneMinute: cfg.Retention.Metrics1m.Std()},
+			promapi.Limits{Timeout: pc.Timeout.Std(), MaxSeries: pc.MaxSeries, MaxPoints: pc.MaxPoints, MaxSamples: pc.MaxSamples, MaxConcurrent: pc.MaxConcurrent},
+			log.With("component", "promapi")).Register(mux)
+	}
 
 	mux.Handle("/", webui.Handler()) // dashboard; more specific routes above take precedence
 

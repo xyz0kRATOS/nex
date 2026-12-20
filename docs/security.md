@@ -63,6 +63,18 @@ container's view instead.
 - The first-start admin password, if generated, appears once in the server
   log. Change it with `nexctl user passwd --email admin@localhost`.
 
+## Prometheus API
+
+- `/prometheus/api/v1/*` is read-only and takes the same read tokens and
+  sessions as the REST API; ingest tokens are refused. Prometheus clients
+  send form-encoded `POST`s, which cross-site forms can also send, so a
+  session-cookie `POST` must be same-origin (`Sec-Fetch-Site` or `Origin`);
+  use a read token from Grafana.
+- Queries are bounded: 16 KiB of query text, 256 KiB bodies, anchored RE2
+  regexes of at most 1 KiB, and per-query series, sample, step, time and
+  concurrency limits (`server.prometheus.*`). SQL is parameterized.
+- Disable it with `server.prometheus.enabled: false`.
+
 ## Incident actions
 
 - Changing an incident (acknowledge, assign, notes, postmortem link, AI
