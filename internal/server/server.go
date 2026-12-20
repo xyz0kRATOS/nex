@@ -23,6 +23,7 @@ import (
 	"google.golang.org/grpc/keepalive"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
+	"google.golang.org/grpc/tap"
 
 	"github.com/xyz0kRATOS/nex/internal/cli"
 	"github.com/xyz0kRATOS/nex/internal/config"
@@ -56,6 +57,10 @@ var App = cli.App{
 // Run starts nex-server and blocks until ctx is cancelled.
 func Run(ctx context.Context, l config.Loaded, log *slog.Logger) error {
 	cfg := l.Config.Server
+	proxies, err := config.ParsePrefixes(cfg.HTTP.TrustedProxies)
+	if err != nil {
+		return fmt.Errorf("server.http.trusted_proxies: %w", err)
+	}
 	if err := os.MkdirAll(cfg.DataDir, 0o750); err != nil {
 		return fmt.Errorf("create data dir: %w", err)
 	}
@@ -75,6 +80,9 @@ func Run(ctx context.Context, l config.Loaded, log *slog.Logger) error {
 	w.OnCommit = hub.Publish
 	agg := ingest.NewAggregator(st)
 	in := ingest.New(st, w, agg)
+	in.Window.Logs = cfg.Retention.Logs.Std()
+	in.Window.Spans = cfg.Retention.Traces.Std()
+	in.Window.Points = cfg.Retention.MetricsRaw.Std()
 	jb := &jobs{s: st, in: in, agg: agg, au: au, ret: cfg.Retention, log: log.With("component", "jobs")}
 
 	started := time.Now()
@@ -122,6 +130,11 @@ func Run(ctx context.Context, l config.Loaded, log *slog.Logger) error {
 	}
 	gopts := []grpc.ServerOption{
 		grpc.MaxRecvMsgSize(MaxOTLPBody),
+		// The tap runs on the headers, before the request body is read and
+		// decompressed, so unauthenticated clients can't make the server
+		// buffer and decode up to MaxOTLPBody. The interceptor stays as a
+		// second check (verification is cached, so it costs a map lookup).
+		grpc.InTapHandle(ingestAuthTap(au)),
 		grpc.UnaryInterceptor(ingestAuthInterceptor(au)),
 		grpc.KeepaliveEnforcementPolicy(keepalive.EnforcementPolicy{MinTime: 20 * time.Second, PermitWithoutStream: true}),
 	}
@@ -157,7 +170,7 @@ func Run(ctx context.Context, l config.Loaded, log *slog.Logger) error {
 	(&api.API{
 		Engine: engine, Auth: au, Store: st, Writer: w, Tail: hub, Incidents: incMgr.Repo(),
 		Retention: cfg.Retention, SessionTTL: cfg.Auth.SessionTTL.Std(), Status: statusFn,
-		Log: log.With("component", "api"),
+		Log: log.With("component", "api"), TrustedProxies: proxies,
 	}).Register(mux)
 
 	mux.Handle("/", webui.Handler()) // dashboard; more specific routes above take precedence
@@ -182,16 +195,38 @@ func Run(ctx context.Context, l config.Loaded, log *slog.Logger) error {
 	return httpErr
 }
 
+var errIngestAuth = status.Error(codes.Unauthenticated, "a valid ingest token is required (authorization: Bearer nexi_...)")
+
+// grpcIngestToken extracts the bearer token from gRPC metadata.
+func grpcIngestToken(md metadata.MD) string {
+	v := md.Get("authorization")
+	if len(v) == 0 {
+		return ""
+	}
+	h := strings.TrimSpace(v[0])
+	if len(h) > 7 && strings.EqualFold(h[:7], "bearer ") {
+		return strings.TrimSpace(h[7:])
+	}
+	return ""
+}
+
+// ingestAuthTap rejects OTLP/gRPC streams without a valid ingest token before
+// their message is received.
+func ingestAuthTap(au *auth.Auth) tap.ServerInHandle {
+	return func(ctx context.Context, info *tap.Info) (context.Context, error) {
+		if _, _, err := au.VerifyToken(ctx, grpcIngestToken(info.Header), auth.KindIngest); err != nil {
+			return nil, errIngestAuth
+		}
+		return ctx, nil
+	}
+}
+
 // ingestAuthInterceptor requires an ingest token on OTLP/gRPC calls.
 func ingestAuthInterceptor(au *auth.Auth) grpc.UnaryServerInterceptor {
 	return func(ctx context.Context, req any, _ *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
 		md, _ := metadata.FromIncomingContext(ctx)
-		var tok string
-		if v := md.Get("authorization"); len(v) > 0 {
-			tok = strings.TrimSpace(strings.TrimPrefix(strings.TrimPrefix(v[0], "Bearer "), "bearer "))
-		}
-		if _, _, err := au.VerifyToken(ctx, tok, auth.KindIngest); err != nil {
-			return nil, status.Error(codes.Unauthenticated, "a valid ingest token is required (authorization: Bearer nexi_...)")
+		if _, _, err := au.VerifyToken(ctx, grpcIngestToken(md), auth.KindIngest); err != nil {
+			return nil, errIngestAuth
 		}
 		return handler(ctx, req)
 	}

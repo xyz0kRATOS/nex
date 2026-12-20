@@ -30,6 +30,7 @@ by underscores. Precedence: defaults < file < environment.
 |---|---|
 | `log.level` | `NEX_LOG_LEVEL` |
 | `server.http.listen` | `NEX_SERVER_HTTP_LISTEN` |
+| `server.http.trusted_proxies` | `NEX_SERVER_HTTP_TRUSTED_PROXIES` (comma-separated) |
 | `server.retention.logs` | `NEX_SERVER_RETENTION_LOGS` |
 | `server.auth.bootstrap_admin_password` | `NEX_SERVER_AUTH_BOOTSTRAP_ADMIN_PASSWORD` |
 | `agent.server.endpoint` | `NEX_AGENT_SERVER_ENDPOINT` |

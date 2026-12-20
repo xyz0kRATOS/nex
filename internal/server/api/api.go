@@ -9,8 +9,9 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
-	"net"
+	"mime"
 	"net/http"
+	"net/netip"
 	"strconv"
 	"strings"
 	"sync"
@@ -41,6 +42,8 @@ type API struct {
 	SessionTTL time.Duration
 	Status     Status
 	Log        *slog.Logger
+	// TrustedProxies are reverse proxies whose X-Forwarded-For is believed.
+	TrustedProxies []netip.Prefix
 
 	limiter *limiter
 }
@@ -126,12 +129,30 @@ func (a *API) requireIngestOrAdmin(next http.Handler) http.Handler {
 			writeErr(w, http.StatusUnauthorized, "an ingest token or an admin session is required")
 			return
 		}
+		// Cookie-authenticated writes must be JSON: a cross-site HTML form
+		// can't send that content type without a CORS preflight, which
+		// blocks request forgery even from a same-site (sibling) origin.
+		if p.User != nil && !isJSON(r) {
+			writeErr(w, http.StatusUnsupportedMediaType, "Content-Type must be application/json")
+			return
+		}
 		next.ServeHTTP(w, r)
 	})
 }
 
+func isJSON(r *http.Request) bool {
+	ct, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	return err == nil && ct == "application/json"
+}
+
 func (a *API) login(w http.ResponseWriter, r *http.Request) {
-	ip := clientIP(r)
+	// Requiring JSON stops cross-site forms from logging a victim's browser
+	// into an attacker's account (login CSRF).
+	if !isJSON(r) {
+		writeErr(w, http.StatusUnsupportedMediaType, "Content-Type must be application/json")
+		return
+	}
+	ip := a.clientKey(r)
 	if !a.limiter.allow(ip) {
 		w.Header().Set("Retry-After", "60")
 		writeErr(w, http.StatusTooManyRequests, "too many login attempts; try again in a minute")
@@ -187,12 +208,56 @@ func isHTTPS(r *http.Request) bool {
 	return r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
 }
 
-func clientIP(r *http.Request) string {
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
+// clientIP returns the client's address. X-Forwarded-For is only believed
+// when the connection comes from a trusted proxy; then the right-most entry
+// that is not itself a trusted proxy is the client (entries further left
+// are client-supplied and can be forged).
+func (a *API) clientIP(r *http.Request) netip.Addr {
+	ap, err := netip.ParseAddrPort(r.RemoteAddr)
 	if err != nil {
+		return netip.Addr{}
+	}
+	ip := ap.Addr().Unmap()
+	if !a.trusted(ip) {
+		return ip
+	}
+	hops := r.Header.Values("X-Forwarded-For")
+	for i := len(hops) - 1; i >= 0; i-- {
+		parts := strings.Split(hops[i], ",")
+		for j := len(parts) - 1; j >= 0; j-- {
+			hop, err := netip.ParseAddr(strings.TrimSpace(parts[j]))
+			if err != nil {
+				return ip // malformed chain: fall back to the proxy itself
+			}
+			if hop = hop.Unmap(); !a.trusted(hop) {
+				return hop
+			}
+		}
+	}
+	return ip
+}
+
+func (a *API) trusted(ip netip.Addr) bool {
+	for _, p := range a.TrustedProxies {
+		if p.Contains(ip) {
+			return true
+		}
+	}
+	return false
+}
+
+// clientKey is the rate-limit key for a request: the client IPv4 address, or
+// its IPv6 /64, since one host usually controls a whole /64.
+func (a *API) clientKey(r *http.Request) string {
+	ip := a.clientIP(r)
+	if !ip.IsValid() {
 		return r.RemoteAddr
 	}
-	return host
+	if ip.Is6() {
+		p, _ := ip.Prefix(64)
+		return p.String()
+	}
+	return ip.String()
 }
 
 // limiter allows n attempts per window per key.
@@ -202,6 +267,9 @@ type limiter struct {
 	window time.Duration
 	hits   map[string][]time.Time
 }
+
+// limiterPruneAt is the key count that triggers removing expired entries.
+const limiterPruneAt = 10000
 
 func newLimiter(n int, window time.Duration) *limiter {
 	return &limiter{n: n, window: window, hits: map[string][]time.Time{}}
@@ -222,8 +290,15 @@ func (l *limiter) allow(key string) bool {
 		return false
 	}
 	l.hits[key] = append(recent, now)
-	if len(l.hits) > 10000 { // bound memory under a spray of addresses
-		l.hits = map[string][]time.Time{}
+	if len(l.hits) > limiterPruneAt {
+		// Drop only keys with no attempt inside the window. Clearing the whole
+		// map would let a spray of addresses reset every client's counter;
+		// pruning keeps memory proportional to attempts per window.
+		for k, ts := range l.hits {
+			if len(ts) == 0 || now.Sub(ts[len(ts)-1]) >= l.window {
+				delete(l.hits, k)
+			}
+		}
 	}
 	return true
 }

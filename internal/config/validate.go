@@ -33,6 +33,9 @@ func (c *Config) ValidateServer() error {
 		checkListen("server.otlp.grpc_listen", s.OTLP.GRPCListen),
 		checkTLS("server.http.tls", s.HTTP.TLS),
 	)
+	if _, err := ParsePrefixes(s.HTTP.TrustedProxies); err != nil {
+		errs = append(errs, fmt.Errorf("server.http.trusted_proxies: %w", err))
+	}
 	if s.DataDir == "" {
 		errs = append(errs, errors.New("server.data_dir: required"))
 	}

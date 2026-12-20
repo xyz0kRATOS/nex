@@ -254,7 +254,8 @@ func (a *Auth) CreateUser(ctx context.Context, email, password, role string) (Us
 	return User{ID: id, Email: email, Role: role}, nil
 }
 
-// SetPassword changes a user's password.
+// SetPassword changes a user's password and signs out all of their sessions,
+// so a session obtained with the old password (or stolen) stops working.
 func (a *Auth) SetPassword(ctx context.Context, email, password string) error {
 	if len(password) < 10 {
 		return errors.New("password must be at least 10 characters")
@@ -263,14 +264,23 @@ func (a *Auth) SetPassword(ctx context.Context, email, password string) error {
 	if err != nil {
 		return err
 	}
-	res, err := a.db.ExecContext(ctx, `UPDATE users SET password_hash = ? WHERE email = ?`, string(hash), strings.ToLower(strings.TrimSpace(email)))
+	tx, err := a.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	email = strings.ToLower(strings.TrimSpace(email))
+	res, err := tx.ExecContext(ctx, `UPDATE users SET password_hash = ? WHERE email = ?`, string(hash), email)
 	if err != nil {
 		return err
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
 		return ErrNotFound
 	}
-	return nil
+	if _, err := tx.ExecContext(ctx, `DELETE FROM sessions WHERE user_id = (SELECT id FROM users WHERE email = ?)`, email); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // Login checks credentials and returns the user.

@@ -43,10 +43,36 @@ type Ingester struct {
 	// before the client is told to back off.
 	SubmitTimeout time.Duration
 
+	// Window bounds accepted record timestamps. Storage creates one file per
+	// day of data, so without it a single request with scattered timestamps
+	// could create thousands of partitions (and future-dated ones would
+	// never age out).
+	Window Window
+
 	fpMu sync.Mutex
 	fps  map[fpKey]*fpStat
 
-	logs, spans, points, unsupported atomic.Int64
+	logs, spans, points, unsupported, outOfRange atomic.Int64
+}
+
+// Window is how far from the receive time a record may be stamped. Records
+// outside it are dropped and counted. A zero past bound means "no limit".
+type Window struct {
+	Logs, Spans, Points time.Duration // oldest accepted age, per signal
+	Future              time.Duration // furthest accepted time ahead (clock skew)
+}
+
+// inWindow reports whether ts (unix nanos) is acceptable given maxAge.
+func (in *Ingester) inWindow(ts, now int64, maxAge time.Duration) bool {
+	if ts <= 0 || ts > now+in.Window.Future.Nanoseconds() {
+		in.outOfRange.Add(1)
+		return false
+	}
+	if maxAge > 0 && ts < now-maxAge.Nanoseconds() {
+		in.outOfRange.Add(1)
+		return false
+	}
+	return true
 }
 
 type fpKey struct {
@@ -63,7 +89,7 @@ type fpStat struct {
 
 // New returns an Ingester.
 func New(s *store.Store, w *store.Writer, agg *Aggregator) *Ingester {
-	return &Ingester{s: s, w: w, agg: agg, SubmitTimeout: 5 * time.Second, fps: map[fpKey]*fpStat{}}
+	return &Ingester{s: s, w: w, agg: agg, SubmitTimeout: 5 * time.Second, Window: Window{Future: time.Hour}, fps: map[fpKey]*fpStat{}}
 }
 
 func (in *Ingester) submit(ctx context.Context, b *store.Batch) error {
@@ -116,6 +142,9 @@ func (in *Ingester) ConsumeLogs(ctx context.Context, req *collogspb.ExportLogsSe
 		var newest int64
 		for _, sl := range rl.ScopeLogs {
 			for _, lr := range sl.LogRecords {
+				if !in.inWindow(logTS(lr, now), now, in.Window.Logs) {
+					continue
+				}
 				row := in.logRow(r, lr, now)
 				b.Logs = append(b.Logs, row)
 				newest = max(newest, row.TS)
@@ -130,7 +159,9 @@ func (in *Ingester) ConsumeLogs(ctx context.Context, req *collogspb.ExportLogsSe
 	return in.submit(ctx, b)
 }
 
-func (in *Ingester) logRow(r res, lr *logspb.LogRecord, now int64) store.LogRow {
+// logTS is a record's event time, falling back to observed then receive time.
+// Values past MaxInt64 wrap negative and are rejected by inWindow.
+func logTS(lr *logspb.LogRecord, now int64) int64 {
 	ts := int64(lr.TimeUnixNano) //nolint:gosec // nanos since 1970 fit in int64
 	if ts == 0 {
 		ts = int64(lr.ObservedTimeUnixNano) //nolint:gosec // see above
@@ -138,6 +169,11 @@ func (in *Ingester) logRow(r res, lr *logspb.LogRecord, now int64) store.LogRow 
 	if ts == 0 {
 		ts = now
 	}
+	return ts
+}
+
+func (in *Ingester) logRow(r res, lr *logspb.LogRecord, now int64) store.LogRow {
+	ts := logTS(lr, now)
 	observed := int64(lr.ObservedTimeUnixNano) //nolint:gosec // see above
 	if observed == 0 {
 		observed = now
@@ -235,6 +271,7 @@ func eventFrom(r res, lr *logspb.LogRecord, row store.LogRow) (store.EventRow, b
 func (in *Ingester) ConsumeTraces(ctx context.Context, req *coltracepb.ExportTraceServiceRequest) error {
 	b := &store.Batch{}
 	traces := map[string]*store.TraceRow{}
+	now := time.Now().UnixNano()
 	for _, rs := range req.ResourceSpans {
 		r, err := in.resource(ctx, rs.GetResource())
 		if err != nil {
@@ -244,7 +281,7 @@ func (in *Ingester) ConsumeTraces(ctx context.Context, req *coltracepb.ExportTra
 		for _, ss := range rs.ScopeSpans {
 			for _, sp := range ss.Spans {
 				row, isErr, ok := spanRow(r, sp)
-				if !ok {
+				if !ok || !in.inWindow(row.Start, now, in.Window.Spans) {
 					continue
 				}
 				b.Spans = append(b.Spans, row)
@@ -371,8 +408,12 @@ func (in *Ingester) ConsumeMetrics(ctx context.Context, req *colmetricspb.Export
 
 func (in *Ingester) metric(ctx context.Context, r res, m *metricspb.Metric, b *store.Batch) (int64, error) {
 	var newest int64
+	now := time.Now().UnixNano()
 	number := func(typ, temporality int, monotonic bool, pts []*metricspb.NumberDataPoint) error {
 		for _, p := range pts {
+			if !in.inWindow(int64(p.TimeUnixNano), now, in.Window.Points) { //nolint:gosec // overflow goes negative and is rejected
+				continue
+			}
 			id, err := in.s.SeriesID(ctx, store.Series{
 				Name: m.Name, Type: typ, Temporality: temporality, Monotonic: monotonic, Unit: m.Unit,
 				ResourceID: r.id, Service: r.service, Labels: attrMap(p.Attributes),
@@ -401,6 +442,9 @@ func (in *Ingester) metric(ctx context.Context, r res, m *metricspb.Metric, b *s
 		return newest, number(store.MetricSum, int(d.Sum.AggregationTemporality), d.Sum.IsMonotonic, d.Sum.DataPoints)
 	case *metricspb.Metric_Histogram:
 		for _, p := range d.Histogram.DataPoints {
+			if !in.inWindow(int64(p.TimeUnixNano), now, in.Window.Points) { //nolint:gosec // overflow goes negative and is rejected
+				continue
+			}
 			id, err := in.s.SeriesID(ctx, store.Series{
 				Name: m.Name, Type: store.MetricHistogram, Temporality: int(d.Histogram.AggregationTemporality),
 				Unit: m.Unit, ResourceID: r.id, Service: r.service, Labels: attrMap(p.Attributes),
@@ -430,11 +474,12 @@ type Stats struct {
 	Spans       int64 `json:"spans"`
 	Points      int64 `json:"points"`
 	Unsupported int64 `json:"unsupported_metrics"`
+	OutOfRange  int64 `json:"out_of_range"` // dropped: timestamp outside Window
 }
 
 // Stats returns counters.
 func (in *Ingester) Stats() Stats {
-	return Stats{in.logs.Load(), in.spans.Load(), in.points.Load(), in.unsupported.Load()}
+	return Stats{in.logs.Load(), in.spans.Load(), in.points.Load(), in.unsupported.Load(), in.outOfRange.Load()}
 }
 
 // ---------------------------------------------------------------- helpers ---

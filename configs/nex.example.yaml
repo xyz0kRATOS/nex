@@ -20,6 +20,10 @@ server:
       # Set both to serve HTTPS directly; or use the compose "tls" profile (Caddy).
       cert_file: ""
       key_file: ""
+    # Reverse proxies (IPs or CIDRs) whose X-Forwarded-For header is trusted
+    # for the client address (login rate limiting). Set this when a proxy such
+    # as the compose "tls" profile's Caddy fronts the server, e.g. ["172.16.0.0/12"].
+    trusted_proxies: []
   otlp:
     # OTLP/gRPC ingest for agents and SDKs.
     grpc_listen: ":4317"

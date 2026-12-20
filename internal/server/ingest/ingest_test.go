@@ -233,4 +233,61 @@ func TestLateDataMerges(t *testing.T) {
 	}
 }
 
+// Records far in the past or future (or with overflowing timestamps) must be
+// dropped: each distinct day would otherwise create a partition file.
+func TestOutOfRangeTimestampsDropped(t *testing.T) {
+	s, in, _, stop := setup(t)
+	defer s.Close()
+	defer stop()
+	in.Window = Window{Logs: 7 * 24 * time.Hour, Spans: 3 * 24 * time.Hour, Points: 7 * 24 * time.Hour, Future: time.Hour}
+	ctx := context.Background()
+	now := time.Now()
+	ok := uint64(now.Add(-time.Minute).UnixNano())
+	bad := []uint64{
+		uint64(now.Add(-30 * 24 * time.Hour).UnixNano()), // older than retention
+		uint64(now.Add(48 * time.Hour).UnixNano()),       // future
+		^uint64(0), // wraps negative as int64
+	}
+
+	var logs []*logspb.LogRecord
+	var spans []*tracepb.Span
+	var pts []*metricspb.NumberDataPoint
+	for i, ts := range append([]uint64{ok}, bad...) {
+		logs = append(logs, &logspb.LogRecord{TimeUnixNano: ts, Body: otlpx.StrValue("x")})
+		spans = append(spans, &tracepb.Span{
+			TraceId: id(byte(i+1), 16), SpanId: id(byte(i+1), 8), Name: "op",
+			StartTimeUnixNano: ts, EndTimeUnixNano: ts,
+		})
+		pts = append(pts, &metricspb.NumberDataPoint{TimeUnixNano: ts, Value: &metricspb.NumberDataPoint_AsDouble{AsDouble: 1}})
+	}
+	if err := in.ConsumeLogs(ctx, &collogspb.ExportLogsServiceRequest{ResourceLogs: []*logspb.ResourceLogs{{
+		Resource: rsrc("api"), ScopeLogs: []*logspb.ScopeLogs{{LogRecords: logs}},
+	}}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := in.ConsumeTraces(ctx, &coltracepb.ExportTraceServiceRequest{ResourceSpans: []*tracepb.ResourceSpans{{
+		Resource: rsrc("api"), ScopeSpans: []*tracepb.ScopeSpans{{Spans: spans}},
+	}}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := in.ConsumeMetrics(ctx, &colmetricspb.ExportMetricsServiceRequest{ResourceMetrics: []*metricspb.ResourceMetrics{{
+		Resource: rsrc("api"), ScopeMetrics: []*metricspb.ScopeMetrics{{Metrics: []*metricspb.Metric{{
+			Name: "g", Data: &metricspb.Metric_Gauge{Gauge: &metricspb.Gauge{DataPoints: pts}},
+		}}}},
+	}}}); err != nil {
+		t.Fatal(err)
+	}
+
+	st := in.Stats()
+	if st.Logs != 1 || st.Spans != 1 || st.Points != 1 || st.OutOfRange != 9 {
+		t.Fatalf("stats = %+v, want one of each kept and 9 dropped", st)
+	}
+	stop()
+	for name, p := range map[string]*store.Partitions{"logs": s.Logs, "spans": s.Spans, "metrics": s.Metrics} {
+		if keys := p.All(); len(keys) != 1 {
+			t.Errorf("%s partitions = %v, want only today's", name, keys)
+		}
+	}
+}
+
 func proto64(v float64) *float64 { return &v }

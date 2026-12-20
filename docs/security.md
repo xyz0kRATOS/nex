@@ -40,8 +40,23 @@ container's view instead.
   their SHA-256 hash is stored; the secret is shown once by `nexctl`.
   Revocation takes effect within 30 seconds (verification cache).
 - Ingest tokens can only send telemetry and post events; they cannot read.
+  On OTLP/gRPC the token is checked from the request headers before the
+  message body is read or decompressed.
+- Telemetry stamped more than an hour in the future, or older than the
+  signal's retention, is dropped (counted as `ingested.out_of_range` in
+  `/api/v1/status`). Storage keeps one file per day, so unbounded timestamps
+  would let one request create thousands of files.
 - Users have bcrypt-hashed passwords (minimum 10 characters) and admin or
-  viewer roles. Logins are limited to 10 attempts per minute per IP.
+  viewer roles. Changing a password signs out all of that user's sessions.
+- Logins are limited to 10 attempts per minute per client address (per /64
+  for IPv6). Behind a reverse proxy every request comes from the proxy's
+  address, so list it in `server.http.trusted_proxies`
+  (`NEX_SERVER_HTTP_TRUSTED_PROXIES`); `X-Forwarded-For` is then used, and
+  ignored from any other peer. Only list addresses that can't be reached
+  directly by clients, or they could forge the header.
+- Login, and posting events with a session cookie, require
+  `Content-Type: application/json`, which a cross-site HTML form cannot send
+  (CSRF protection on top of `SameSite=Lax`).
 - Dashboard sessions are random secrets stored hashed, in an HttpOnly,
   SameSite=Lax cookie that is `Secure` whenever the request arrived over HTTPS
   (directly or via a proxy setting `X-Forwarded-Proto: https`).

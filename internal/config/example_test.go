@@ -31,6 +31,7 @@ func TestExampleConfigMatchesDefaults(t *testing.T) {
 	// Empty YAML collections decode to empty, non-nil values.
 	want.Agent.Collectors.Files = []FileCollector{}
 	want.Agent.Resource = map[string]string{}
+	want.Server.HTTP.TrustedProxies = []string{}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("example drifted from defaults:\n got: %+v\nwant: %+v", got, want)
 	}

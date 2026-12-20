@@ -100,8 +100,23 @@ func TestUsersAndSessions(t *testing.T) {
 	if err := a.PruneSessions(ctx); err != nil {
 		t.Fatal(err)
 	}
+	live, _, _ := a.CreateSession(ctx, u.ID, time.Hour)
+	other, err := a.CreateUser(ctx, "viewer@example.com", "a viewer password", RoleViewer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherSess, _, _ := a.CreateSession(ctx, other.ID, time.Hour)
 	if err := a.SetPassword(ctx, "ops@example.com", "another long password"); err != nil {
 		t.Fatal(err)
+	}
+	if _, err := a.SessionUser(ctx, live); !errors.Is(err, ErrInvalid) {
+		t.Fatal("session survived a password change")
+	}
+	if _, err := a.SessionUser(ctx, otherSess); err != nil {
+		t.Fatalf("another user's session was revoked: %v", err)
+	}
+	if err := a.SetPassword(ctx, "nobody@example.com", "another long password"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("unknown user: %v", err)
 	}
 }
 

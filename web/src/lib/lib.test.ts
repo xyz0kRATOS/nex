@@ -83,6 +83,11 @@ describe("safeRedirect", () => {
     expect(safeRedirect("https://evil.example")).toBe("/services");
     expect(safeRedirect(undefined)).toBe("/services");
   });
+  it("rejects paths a browser would resolve to another host", () => {
+    expect(safeRedirect("/\\evil.example")).toBe("/services");
+    expect(safeRedirect("/\t/evil.example")).toBe("/services");
+    expect(safeRedirect("/\n\\evil.example/x")).toBe("/services");
+  });
   it("never redirects back to the login page", () => {
     expect(safeRedirect("/login")).toBe("/services");
     expect(safeRedirect("/login?redirect=%2Flogin")).toBe("/services");
