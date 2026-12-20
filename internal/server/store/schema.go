@@ -184,6 +184,12 @@ CREATE TABLE incident_actions (
 	body        TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX incident_actions_incident ON incident_actions(incident_id, id)`,
+	// per-token ingest rate overrides (records or bytes per second):
+	// 0 = the server.limits default, negative = unlimited.
+	`ALTER TABLE api_tokens ADD COLUMN rate_logs INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE api_tokens ADD COLUMN rate_spans INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE api_tokens ADD COLUMN rate_points INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE api_tokens ADD COLUMN rate_bytes INTEGER NOT NULL DEFAULT 0`,
 }
 
 var logsSchema = []string{

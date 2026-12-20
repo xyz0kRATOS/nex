@@ -96,6 +96,7 @@ func (a *API) Register(mux *http.ServeMux) {
 	mux.Handle("GET /api/v1/services/{name}/deploys", read(http.HandlerFunc(a.deploys)))
 	a.registerObjects(mux)
 	a.registerWorkflow(mux)
+	a.registerLimits(mux)
 }
 
 // ------------------------------------------------------------------- auth ---

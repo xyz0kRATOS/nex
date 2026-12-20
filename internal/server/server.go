@@ -37,6 +37,7 @@ import (
 	"github.com/xyz0kRATOS/nex/internal/server/ingest"
 	"github.com/xyz0kRATOS/nex/internal/server/logmetric"
 	"github.com/xyz0kRATOS/nex/internal/server/query"
+	"github.com/xyz0kRATOS/nex/internal/server/quota"
 	"github.com/xyz0kRATOS/nex/internal/server/saved"
 	"github.com/xyz0kRATOS/nex/internal/server/slo"
 	"github.com/xyz0kRATOS/nex/internal/server/store"
@@ -92,6 +93,7 @@ func Run(ctx context.Context, l config.Loaded, log *slog.Logger) error {
 		return fmt.Errorf("load log metrics: %w", err)
 	}
 	in.LogMetrics = logMetrics
+	limiter := applyLimits(cfg, st, in, log)
 	jb := &jobs{s: st, in: in, agg: agg, au: au, ret: cfg.Retention, log: log.With("component", "jobs")}
 
 	started := time.Now()
@@ -106,6 +108,7 @@ func Run(ctx context.Context, l config.Loaded, log *slog.Logger) error {
 			}
 		}
 		return map[string]any{
+			"quotas": limiter.Stats(), "cardinality": st.Cardinality(10),
 			"version": version.Get(), "uptime_seconds": int64(time.Since(started).Seconds()),
 			"storage_bytes": st.Usage(), "writer": w.Stats(), "ingested": in.Stats(), "aggregator": agg.Stats(),
 			"live_tails": hub.Subscribers(),
@@ -257,10 +260,11 @@ func ingestAuthTap(au *auth.Auth) tap.ServerInHandle {
 func ingestAuthInterceptor(au *auth.Auth) grpc.UnaryServerInterceptor {
 	return func(ctx context.Context, req any, _ *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
 		md, _ := metadata.FromIncomingContext(ctx)
-		if _, _, err := au.VerifyToken(ctx, grpcIngestToken(md), auth.KindIngest); err != nil {
+		t, err := au.Verify(ctx, grpcIngestToken(md), auth.KindIngest)
+		if err != nil {
 			return nil, errIngestAuth
 		}
-		return handler(ctx, req)
+		return handler(quota.WithToken(ctx, quotaToken(t)), req)
 	}
 }
 
@@ -272,13 +276,14 @@ func ingestAuthHTTP(au *auth.Auth, next http.Handler) http.Handler {
 		if len(h) > 7 && strings.EqualFold(h[:7], "bearer ") {
 			tok = strings.TrimSpace(h[7:])
 		}
-		if _, _, err := au.VerifyToken(r.Context(), tok, auth.KindIngest); err != nil {
+		t, err := au.Verify(r.Context(), tok, auth.KindIngest)
+		if err != nil {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusUnauthorized)
 			_, _ = w.Write([]byte(`{"code":16,"message":"a valid ingest token is required (Authorization: Bearer nexi_...)"}`))
 			return
 		}
-		next.ServeHTTP(w, r)
+		next.ServeHTTP(w, r.WithContext(quota.WithToken(r.Context(), quotaToken(t))))
 	})
 }
 

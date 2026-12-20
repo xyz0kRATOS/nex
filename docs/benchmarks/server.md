@@ -62,3 +62,22 @@ Over the backfilled data, 20 runs each, measured from the client (includes HTTP 
 | Metric query, 7d (1m/1h rollups) | 214 ms | 301 ms | HTTP 200, 129736 bytes |
 
 Docker Desktop runs containers in a VM, so results on a native Linux VPS may differ.
+
+## Ingest protection overhead
+
+Go microbenchmarks (`go test -bench . -benchmem ./internal/server/ingest ./internal/server/quota ./internal/server/store`), AMD Ryzen 7 7735HS, Windows. Each ingest request carries 200 items; times include handing the batch to the writer.
+
+| Benchmark | Before | After |
+|---|---|---|
+| ConsumeMetrics (200 points, 20 series) | 420–840 µs, 1798 allocs | 350–380 µs, 1598 allocs |
+| ConsumeMetrics with default caps + quota | n/a | 350–385 µs, 1598 allocs |
+| ConsumeTraces (200 spans) | 1.3–1.9 ms, 5864 allocs | 1.2–1.3 ms, 5423 allocs |
+| ConsumeTraces with default caps + quota | n/a | 1.2 ms, 5423 allocs |
+| ConsumeTraces, head sampling at 10% | n/a | 0.27 ms, 2602 allocs |
+| ConsumeMetrics, every point a new series past the cap | n/a | 0.30 ms, 3198 allocs |
+| Quota check per request | n/a | 46 ns, 0 allocs |
+| Series id lookup (cache hit) | 285 ns, 53 B, 2 allocs | 360 ns, 0 allocs |
+
+The series hash is now computed without copying the label map (same hash
+values as before, so existing `meta.db` rows still match), which more than
+pays for the cap checks. See [Scaling](../scaling.md).

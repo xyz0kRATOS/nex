@@ -117,6 +117,7 @@ nex-server config validate
 - [AI features (optional): incident summaries, ask your data](docs/ai.md)
 - [REST API and search syntax](docs/api.md)
 - [Configuration reference](docs/config.md)
+- [Scaling: ingest quotas, cardinality limits, trace sampling](docs/scaling.md)
 - [Security notes](docs/security.md)
 - Benchmarks: [agent](docs/benchmarks/agent.md), [server](docs/benchmarks/server.md)
 - [Development](docs/development.md)

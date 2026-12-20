@@ -43,6 +43,8 @@ by underscores. Precedence: defaults < file < environment.
 | `server.ai.enabled` | `NEX_SERVER_AI_ENABLED` |
 | `server.ai.api_key` | `NEX_SERVER_AI_API_KEY` |
 | `server.ai.model` | `NEX_SERVER_AI_MODEL` |
+| `server.limits.logs_per_second` | `NEX_SERVER_LIMITS_LOGS_PER_SECOND` |
+| `agent.sampling.probability` | `NEX_AGENT_SAMPLING_PROBABILITY` |
 
 Two extra variables are not config fields:
 
@@ -95,6 +97,37 @@ leaves the server.
 | `server.ai.user_requests_per_hour` | `30` | Questions plus summary regenerations per user or API token. |
 
 Validation requires `api_key` when `enabled` is true.
+
+## Limits and sampling
+
+Flood and cardinality protection, and trace sampling. See
+[Scaling and protection](scaling.md) for how they behave.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `server.limits.logs_per_second` | `0` | Log records per second per ingest token (0 = unlimited). |
+| `server.limits.spans_per_second` | `0` | Spans per second per token. |
+| `server.limits.points_per_second` | `0` | Metric data points per second per token. |
+| `server.limits.bytes_per_second` | `0B` | Uncompressed OTLP bytes per second per token. |
+| `server.limits.burst` | `10s` | Bucket size, in seconds of each rate (1s–1h). |
+| `server.limits.max_resources` | `10000` | Distinct active resources (0 = unlimited). |
+| `server.limits.max_series` | `100000` | Distinct active metric series. |
+| `server.limits.max_series_per_metric` | `20000` | Active series per metric name. |
+| `server.limits.active_window` | `1h` | Unseen this long, a resource or series stops counting (at least 1m). |
+| `server.limits.max_attributes` | `128` | Attributes kept per record (0 = unlimited). |
+| `server.limits.max_attribute_value_bytes` | `4KiB` | Longer attribute values are truncated (0 = unlimited, else at least 64). |
+| `server.sampling.enabled` | `false` | Head-sample spans sent straight to the server. |
+| `server.sampling.probability` | `0.1` | Share of traces stored (0–1), by trace-id hash. |
+| `server.sampling.keep_errors` | `true` | Also store error spans of unsampled traces. |
+| `agent.sampling.enabled` | `false` | Tail-based sampling in the agent. |
+| `agent.sampling.probability` | `0.1` | Share of ordinary traces kept (0–1). |
+| `agent.sampling.decision_wait` | `10s` | How long a trace's spans are buffered (1s–5m). |
+| `agent.sampling.slow_threshold` | `1s` | A span this long keeps its trace (0 = off). |
+| `agent.sampling.max_spans` | `50000` | Buffered spans; past it the oldest traces are decided early. |
+| `agent.sampling.services` | `{}` | Per-service `slow_threshold` (file only). |
+
+Per-token rate overrides live on the token (`nexctl token create|update
+--rate logs=…,spans=…,points=…,bytes=…`), not in this file.
 
 ## Secrets
 

@@ -118,8 +118,20 @@ type Pipeline struct {
 	lastOK   atomic.Int64 // unix nanos
 	lastErr  atomic.Value // string
 
+	// sampler, if set, receives AddTraces input (tail sampling) and hands
+	// back what it decided through AddSampledTraces.
+	sampler TraceSampler
+
 	wg sync.WaitGroup
 }
+
+// TraceSampler intercepts traces before batching (see internal/agent/tailsample).
+type TraceSampler interface {
+	Offer(ctx context.Context, rs []*tracepb.ResourceSpans)
+}
+
+// SetTraceSampler routes AddTraces through s. Call before producers start.
+func (p *Pipeline) SetTraceSampler(s TraceSampler) { p.sampler = s }
 
 // New creates a pipeline. Call Run to start it.
 func New(cfg Config, exp Exporter, sp *spool.Spool, log *slog.Logger) *Pipeline {
@@ -166,8 +178,17 @@ func (p *Pipeline) AddMetrics(ctx context.Context, rm []*metricspb.ResourceMetri
 	return p.add(ctx, input{sig: Metrics, metrics: rm, items: n})
 }
 
-// AddTraces enqueues spans.
+// AddTraces enqueues spans, through the trace sampler when one is set.
 func (p *Pipeline) AddTraces(ctx context.Context, rs []*tracepb.ResourceSpans) error {
+	if p.sampler != nil {
+		p.sampler.Offer(ctx, rs)
+		return nil
+	}
+	return p.AddSampledTraces(ctx, rs)
+}
+
+// AddSampledTraces enqueues spans, bypassing the trace sampler.
+func (p *Pipeline) AddSampledTraces(ctx context.Context, rs []*tracepb.ResourceSpans) error {
 	n := 0
 	for _, r := range rs {
 		for _, s := range r.GetScopeSpans() {

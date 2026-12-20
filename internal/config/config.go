@@ -45,6 +45,8 @@ type ServerConfig struct {
 	Auth      AuthConfig      `yaml:"auth"`
 	Incidents IncidentsConfig `yaml:"incidents"`
 	AI        AIConfig        `yaml:"ai"`
+	Limits    LimitsConfig    `yaml:"limits"`
+	Sampling  ServerSampling  `yaml:"sampling"`
 }
 
 // AIConfig enables the optional Claude-powered features: incident summaries
@@ -165,6 +167,7 @@ type AgentConfig struct {
 	Collectors   AgentCollectors   `yaml:"collectors"`
 	Pipeline     PipelineConfig    `yaml:"pipeline"`
 	Resource     map[string]string `yaml:"resource"` // extra resource attributes added to everything
+	Sampling     AgentSampling     `yaml:"sampling"`
 }
 
 // AgentServer is where the agent ships telemetry.
@@ -250,6 +253,8 @@ func Default() Config {
 				Model: "claude-opus-5-5", Effort: "medium", Timeout: Duration(90 * time.Second), MaxTokens: 8192,
 				AutoSummaries: true, AskMaxSteps: 8, AskTokenBudget: 200000, UserRequestsPerHour: 30,
 			},
+			Limits:   defaultLimits(),
+			Sampling: defaultServerSampling(),
 		},
 		Agent: AgentConfig{
 			Server:       AgentServer{Endpoint: "localhost:4317"},
@@ -269,6 +274,7 @@ func Default() Config {
 				BatchMaxWait:  Duration(2 * time.Second),
 				SpoolMaxBytes: 256 << 20,
 			},
+			Sampling: defaultAgentSampling(),
 		},
 	}
 }

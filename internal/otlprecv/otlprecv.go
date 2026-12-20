@@ -11,16 +11,20 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"strconv"
+	"time"
 
 	"github.com/klauspost/compress/zstd"
 	collogspb "go.opentelemetry.io/proto/otlp/collector/logs/v1"
 	colmetricspb "go.opentelemetry.io/proto/otlp/collector/metrics/v1"
 	coltracepb "go.opentelemetry.io/proto/otlp/collector/trace/v1"
+	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/durationpb"
 
 	"github.com/xyz0kRATOS/nex/internal/otlpx"
 )
@@ -47,7 +51,13 @@ func grpcErr(err error) error {
 	case err == nil:
 		return nil
 	case errors.Is(err, ErrBusy):
-		return status.Error(codes.ResourceExhausted, err.Error())
+		st := status.New(codes.ResourceExhausted, err.Error())
+		if d := retryAfter(err); d > 0 {
+			if withInfo, derr := st.WithDetails(&errdetails.RetryInfo{RetryDelay: durationpb.New(d)}); derr == nil {
+				st = withInfo
+			}
+		}
+		return st.Err()
 	case errors.Is(err, ErrInvalid):
 		return status.Error(codes.InvalidArgument, err.Error())
 	case errors.Is(err, ErrUnauthenticated):
@@ -55,6 +65,16 @@ func grpcErr(err error) error {
 	default:
 		return status.Error(codes.Unavailable, err.Error())
 	}
+}
+
+// retryAfter returns the delay an error asks for (an error with a
+// RetryAfter() method, such as a quota rejection), or 0.
+func retryAfter(err error) time.Duration {
+	var ra interface{ RetryAfter() time.Duration }
+	if errors.As(err, &ra) {
+		return ra.RetryAfter()
+	}
+	return 0
 }
 
 // RegisterGRPC registers the three OTLP collector services on s.
@@ -148,7 +168,11 @@ func handler(maxBody int64, newReq func() proto.Message, consume func(context.Co
 			code := http.StatusServiceUnavailable
 			switch {
 			case errors.Is(err, ErrBusy):
-				w.Header().Set("Retry-After", "1")
+				secs := int64(1)
+				if d := retryAfter(err); d > time.Second {
+					secs = int64((d + time.Second - 1) / time.Second)
+				}
+				w.Header().Set("Retry-After", strconv.FormatInt(secs, 10))
 				code = http.StatusTooManyRequests
 			case errors.Is(err, ErrInvalid):
 				code = http.StatusBadRequest
