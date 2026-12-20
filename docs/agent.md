@@ -275,7 +275,7 @@ another host, run only the agent there:
 
 ```sh
 docker run -d --name nex-agent --restart unless-stopped \
-  -e NEX_AGENT_SERVER_ENDPOINT=nex.example.com:4317 \
+  -e NEX_AGENT_SERVER_ENDPOINT=nex.example.com:443 \
   -e NEX_AGENT_SERVER_TOKEN=<ingest token> \
   -e NEX_AGENT_COLLECTORS_HOST_ROOT_PATH=/hostfs \
   -v /var/run/docker.sock:/var/run/docker.sock:ro \
@@ -284,6 +284,10 @@ docker run -d --name nex-agent --restart unless-stopped \
   ghcr.io/xyz0kratos/nex-agent:latest
 ```
 
+The agent connects with TLS (`agent.server.insecure` defaults to `false`).
+Port 443 is the server behind the compose `tls` profile, whose Caddy also
+routes OTLP/gRPC; use `:4317` when the server has its own certificate, and
+see [deploy.md](deploy.md#connecting-remote-agents) for the options.
 Mounting `/` at `/hostfs` lets the agent report the host's metrics, hostname
 and machine ID instead of its own container's. Set `NEX_HOSTNAME` to override
 the reported host name.

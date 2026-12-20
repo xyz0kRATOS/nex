@@ -6,7 +6,9 @@
 #                   with a load generator; inject faults via localhost:8082/fault
 #
 # Settings come from nex.yaml defaults plus NEX_* environment variables; see
-# docs/config.md. Put overrides in a .env file next to this one.
+# docs/config.md. Variables used below (NEX_DOMAIN, NEX_ADMIN_PASSWORD, ...) go
+# in a .env file next to this one; other NEX_* settings need an env_file in a
+# compose.override.yaml (docs/deploy.md).
 name: nex
 
 x-build: &build

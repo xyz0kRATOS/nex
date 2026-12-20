@@ -296,10 +296,25 @@ truncated and fails verification. `nexctl backup` wraps this endpoint; see
 ## Prometheus-compatible API
 
 Not under `/api/v1`: `/prometheus/api/v1/query`, `/query_range`, `/series`,
-`/labels`, `/label/{name}/values`, `/metadata` and `/status/buildinfo` serve
-the Prometheus HTTP API with a PromQL subset, so Grafana's Prometheus data
-source can read nex metrics and RED data. Same read tokens and sessions
-(session-cookie `POST`s must be same-origin). See [Grafana](grafana.md).
+`/labels`, `/label/{name}/values`, `/metadata`, `/status/buildinfo` and
+`/format_query` serve the Prometheus HTTP API with a PromQL subset, so
+Grafana's Prometheus data source can read nex metrics and RED data
+(`/query_exemplars`, `/rules` and `/alerts` answer empty). Same read tokens
+and sessions (session-cookie `POST`s must be same-origin). Off with
+`server.prometheus.enabled: false`. See [Grafana](grafana.md#endpoints).
+
+## Health
+
+Not under `/api/v1` and unauthenticated, for load balancers and orchestrators:
+
+| Endpoint | Returns |
+|---|---|
+| `GET /healthz` | `200 {"status":"ok","uptime_seconds"}` whenever the process serves HTTP. |
+| `GET /readyz` | `200`, or `503` when a check fails (data directory writable, storage reachable); `checks` lists each result. |
+| `GET /version` | Build version, commit, date, Go version and platform. |
+
+`nex-server healthcheck` probes `/healthz` on loopback (the container
+`HEALTHCHECK`). See [Architecture](architecture.md#health-endpoints).
 
 ## OTLP ingestion
 

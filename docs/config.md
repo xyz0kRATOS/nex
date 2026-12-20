@@ -64,6 +64,11 @@ by underscores. Precedence: defaults < file < environment.
 | `server.audit.retention` | `NEX_SERVER_AUDIT_RETENTION` |
 | `server.backup.enabled` | `NEX_SERVER_BACKUP_ENABLED` |
 
+With Docker Compose, `.env` only fills in the variables `compose.yaml`
+names (`NEX_DOMAIN`, `NEX_ADMIN_PASSWORD`, ...). To pass any other `NEX_*`
+setting to a container, add an `env_file` in a `compose.override.yaml`; see
+[Deploying nex](deploy.md#vps-walkthrough).
+
 Two extra variables are not config fields:
 
 - `NEX_CONFIG`: path of the config file (see above).
@@ -100,6 +105,7 @@ at least 1s; integration types must be known presets; custom redaction
 patterns must compile (RE2 syntax); incident sensitivities must be `low`,
 `medium` or `high` (per-service `error_rate` between 0 and 1);
 `server.http.public_url` must be an absolute http(s) URL;
+`server.auth.session_ttl` is at least 5m; `server.audit.retention` at least 1d;
 `server.storage.backend` must be `sqlite` (the only backend implemented;
 `clickhouse` is rejected as not implemented yet);
 `server.alerts.eval_interval` is at least 10s, `notify_timeout` between 1s and

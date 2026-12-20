@@ -59,18 +59,21 @@ internal/
   detect/       anomaly detectors (robust baselines, persistence, presets)
   sketch/       mergeable latency quantile sketch (1% relative accuracy)
   fingerprint/  log message templates and signatures
+  sampling/     trace-sampling decision shared by agent (tail) and server (head)
   webui/        embeds and serves the built dashboard (SPA fallback, CSP, caching)
   server/       server wiring, background jobs
     store/      telemetry storage interface (TelemetryStore), row types, Writer queue
       sqlite/   the SQLite backend: partitioned files, schema, id caches, all telemetry SQL
       storetest/ backend conformance suite
     ingest/     OTLP -> rows, per-minute RED / edge / metric aggregation
+    quota/      per-ingest-token rate limits (token buckets)
     query/      search syntax and the read-side engine
     api/        REST API, sessions, live tail
     backup/     backup archives (write, verify, restore) and rotation
     promapi/    Prometheus-compatible query API and PromQL subset (Grafana)
     auth/       tokens, users, sessions, first-run bootstrap, SSO account linking
     sso/        OpenID Connect sign-in: PKCE flow, ID token checks, role policy
+      ssotest/  in-process OIDC provider for tests
     audit/      audit log of sign-ins and admin changes (docs/admin.md)
     incidents/  detection job, incident grouping and lifecycle, storage
     saved/      saved log searches and custom dashboards
@@ -93,7 +96,9 @@ internal/
     spool/      on-disk buffer
     exporter/   OTLP/gRPC client
     receiver/   local OTLP endpoint
+    tailsample/ tail-based trace sampling
 test/bench/     agentbench, serverbench (resource benchmarks), otlpsink
+scripts/e2e/    manual end-to-end checks: kind cluster, headless-Chromium RUM (not run in CI)
 demo/           instrumented demo shop (separate Go module)
 web/            dashboard source (React, TypeScript, Vite); web/rum: the browser monitoring script
 deploy/         Dockerfile, Caddyfile, Kubernetes manifests, Helm chart (tests validate them)
@@ -107,8 +112,9 @@ Both programs serve:
 
 - `GET /healthz`: liveness. Returns 200 whenever the process is serving HTTP.
   It never checks dependencies, so a slow disk can't cause a restart loop.
-- `GET /readyz`: readiness. Runs every registered check (currently "data
-  directory is writable") and returns 503 if any fail, listing each result.
+- `GET /readyz`: readiness. Runs every registered check ("data directory is
+  writable" on both; the server also pings its storage) and returns 503 if
+  any fail, listing each result.
 - `GET /version`: build version, commit, Go version and platform.
 
 The `healthcheck` subcommand probes `/healthz` on loopback; container images

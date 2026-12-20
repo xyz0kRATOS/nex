@@ -31,7 +31,9 @@ The agent adds host attributes and the ingest token, batches and buffers, so
 the app needs no nex-specific configuration.
 
 To send straight to the server instead (no agent), point the SDK at
-`https://nex.example.com:4317` and add the token:
+`https://nex.example.com` (443 behind the compose `tls` profile, which takes
+both OTLP/gRPC and OTLP/HTTP; `:4317` for gRPC when the server has its own
+certificate) and add the token:
 
 ```sh
 OTEL_EXPORTER_OTLP_HEADERS="authorization=Bearer nexi_…"

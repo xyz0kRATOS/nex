@@ -27,6 +27,11 @@ and an explained guess at the root-cause service.
 > maintenance windows ([alerts](docs/alerts.md)). A small script on your
 > website adds **browser monitoring**: page loads, Core Web Vitals and
 > JavaScript errors, linked to backend traces ([browser](docs/browser.md)).
+> Also: SLOs and log-based metrics, custom dashboards, a Prometheus-compatible
+> API for Grafana, Kubernetes (Helm chart, DaemonSet agent), single sign-on
+> (OIDC), user and token administration with an audit log, online backups,
+> and optional AI incident summaries. No release has been tagged yet, so
+> images and binaries are built from source.
 > See the [roadmap](#roadmap).
 
 ## Quickstart
@@ -84,6 +89,11 @@ Create an ingest token and run the agent there (see [docs/agent.md](docs/agent.m
 docker compose exec nex-server nexctl token create --kind ingest --name web-2
 ```
 
+### Deploying for real
+
+For a production install (a VPS with HTTPS, remote agents, backups,
+upgrades), follow [docs/deploy.md](docs/deploy.md).
+
 ### Kubernetes
 
 Install the server (StatefulSet) and an agent on every node (DaemonSet) with
@@ -112,6 +122,9 @@ nex-server config validate
 | 4317 | nex-server | OTLP/gRPC from agents and SDKs (ingest token required) |
 | 127.0.0.1:4317/4318 | nex-agent | OTLP from local apps |
 | 127.0.0.1:13133 | nex-agent | Health endpoint |
+| 80, 443 | caddy (`--profile tls`) | HTTPS in front of the dashboard, with an automatic certificate |
+
+Which of these to expose on a public server: [docs/deploy.md](docs/deploy.md#firewall-and-ports).
 
 ## Roadmap
 
@@ -124,9 +137,13 @@ nex-server config validate
 | M5 | Traces: waterfall, log–trace linking, per-edge latency | done |
 | M6 | Service dependency graph and health scores | done |
 | M7 | Incident detection, evidence timeline, root-cause hints | done |
+| after v1 | Alerts and uptime checks, SLOs and log metrics, AI summaries, Prometheus API, scaling limits and sampling, Kubernetes, browser monitoring, SSO, admin and audit log, backup and restore | done |
+| next | First tagged release: binaries and ghcr.io images (the release workflow exists; no tag has been pushed) | not yet |
+| later | ClickHouse storage backend for larger installs ([design](docs/storage-backends.md)) | not started |
 
 ## Documentation
 
+- [Deploying nex: options, sizing, TLS, backups, upgrades, hardening](docs/deploy.md)
 - [Architecture](docs/architecture.md)
 - [Connecting your applications (OpenTelemetry, log/trace linking)](docs/instrumentation.md)
 - [Agent: what it collects, delivery guarantees, running it](docs/agent.md)
@@ -136,6 +153,7 @@ nex-server config validate
 - [Incidents: detection, grouping, root cause](docs/incidents.md)
 - [AI features (optional): incident summaries, ask your data](docs/ai.md)
 - [Alerts: channels, rules, silences, uptime checks](docs/alerts.md)
+- [SLOs and log-based metrics](docs/slo.md)
 - [Browser monitoring (RUM): page loads, Web Vitals, JS errors](docs/browser.md)
 - [REST API and search syntax](docs/api.md)
 - [Grafana: Prometheus-compatible API and PromQL subset](docs/grafana.md)
