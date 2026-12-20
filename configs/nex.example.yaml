@@ -100,6 +100,15 @@ server:
     #     from: nex@example.com
     #     to: [oncall@example.com]
     channels: {}
+  # Prometheus-compatible query API at /prometheus/api/v1, for Grafana's
+  # Prometheus data source (docs/grafana.md). Read tokens or sessions only.
+  prometheus:
+    enabled: true
+    timeout: 30s # per query
+    max_series: 500 # series selected per query
+    max_points: 11000 # steps per series in a range query
+    max_samples: 5000000 # samples loaded + points computed per query
+    max_concurrent: 4 # queries evaluated at once; others wait
 
 agent:
   server:

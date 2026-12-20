@@ -57,6 +57,10 @@ curl -X POST localhost:8082/fault -d '{"mode":"error","error_rate":0.5}'
 Open **http://localhost:8080** and sign in as `admin@localhost`. The
 [dashboard guide](docs/dashboard.md) walks through the pages.
 
+Already use Grafana? Add nex as a **Prometheus data source**
+(`http://<nex>/prometheus` with a read token): metrics, log-based metrics and
+service RED data answer a PromQL subset ([docs/grafana.md](docs/grafana.md)).
+
 For scripts, the same data is available from the [REST API](docs/api.md)
 with a read token:
 
@@ -121,6 +125,7 @@ nex-server config validate
 - [AI features (optional): incident summaries, ask your data](docs/ai.md)
 - [Alerts: channels, rules, silences, uptime checks](docs/alerts.md)
 - [REST API and search syntax](docs/api.md)
+- [Grafana: Prometheus-compatible API and PromQL subset](docs/grafana.md)
 - [Configuration reference](docs/config.md)
 - [Security notes](docs/security.md)
 - Benchmarks: [agent](docs/benchmarks/agent.md), [server](docs/benchmarks/server.md)

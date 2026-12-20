@@ -64,6 +64,7 @@ internal/
     ingest/     OTLP -> rows, per-minute RED / edge / metric aggregation
     query/      search syntax and the read-side engine
     api/        REST API, sessions, live tail
+    promapi/    Prometheus-compatible query API and PromQL subset (Grafana)
     auth/       tokens, users, sessions, first-run bootstrap
     incidents/  detection job, incident grouping and lifecycle, storage
     saved/      saved log searches and custom dashboards

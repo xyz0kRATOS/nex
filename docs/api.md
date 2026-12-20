@@ -255,6 +255,14 @@ results and streams them. In CSV, text cells starting with `=`, `+`, `-`, `@`,
 tab or carriage return are prefixed with `'` so spreadsheets don't run them as
 formulas.
 
+## Prometheus-compatible API
+
+Not under `/api/v1`: `/prometheus/api/v1/query`, `/query_range`, `/series`,
+`/labels`, `/label/{name}/values`, `/metadata` and `/status/buildinfo` serve
+the Prometheus HTTP API with a PromQL subset, so Grafana's Prometheus data
+source can read nex metrics and RED data. Same read tokens and sessions
+(session-cookie `POST`s must be same-origin). See [Grafana](grafana.md).
+
 ## OTLP ingestion
 
 Not under `/api/v1`, but on the same server:

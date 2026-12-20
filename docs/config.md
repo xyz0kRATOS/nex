@@ -52,6 +52,7 @@ by underscores. Precedence: defaults < file < environment.
 | `server.alerts.eval_interval` | `NEX_SERVER_ALERTS_EVAL_INTERVAL` |
 | `server.alerts.notify_timeout` | `NEX_SERVER_ALERTS_NOTIFY_TIMEOUT` |
 | `server.alerts.uptime_history` | `NEX_SERVER_ALERTS_UPTIME_HISTORY` |
+| `server.prometheus.enabled` | `NEX_SERVER_PROMETHEUS_ENABLED` |
 
 Two extra variables are not config fields:
 
@@ -115,6 +116,19 @@ leaves the server.
 | `server.ai.user_requests_per_hour` | `30` | Questions plus summary regenerations per user or API token. |
 
 Validation requires `api_key` when `enabled` is true.
+
+## Prometheus API
+
+The Prometheus-compatible query API for Grafana. See [Grafana](grafana.md).
+
+| Key | Default | Meaning |
+|---|---|---|
+| `server.prometheus.enabled` | `true` | Serve `/prometheus/api/v1/*` (read tokens or sessions only). |
+| `server.prometheus.timeout` | `30s` | One query's evaluation (1s–10m). A `timeout` request parameter can only shorten it. |
+| `server.prometheus.max_series` | `500` | Series one query may select (1–100000). |
+| `server.prometheus.max_points` | `11000` | Steps per series in a range query (100–100000). |
+| `server.prometheus.max_samples` | `5000000` | Samples loaded plus points computed by one query (10000–500000000); bounds memory. |
+| `server.prometheus.max_concurrent` | `4` | Queries evaluated at once (1–64); others wait up to their timeout. |
 
 ## Secrets
 

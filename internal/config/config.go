@@ -46,6 +46,8 @@ type ServerConfig struct {
 	Incidents IncidentsConfig `yaml:"incidents"`
 	AI        AIConfig        `yaml:"ai"`
 	Alerts    AlertsConfig    `yaml:"alerts"`
+	// Prometheus is the Prometheus-compatible query API (docs/grafana.md).
+	Prometheus PrometheusConfig `yaml:"prometheus"`
 }
 
 // AlertsConfig controls custom alert rules, uptime checks and notifications.
@@ -94,6 +96,22 @@ type ChannelConfig struct {
 	Password string   `yaml:"password" json:"password,omitempty" secret:"true"`
 	From     string   `yaml:"from" json:"from,omitempty"`
 	To       []string `yaml:"to" json:"to,omitempty"`
+}
+
+// PrometheusConfig controls the Prometheus-compatible query API served under
+// /prometheus/api/v1 (for Grafana's Prometheus data source).
+type PrometheusConfig struct {
+	Enabled bool `yaml:"enabled"`
+	// Timeout bounds one query's evaluation.
+	Timeout Duration `yaml:"timeout"`
+	// MaxSeries caps the series one query selects.
+	MaxSeries int `yaml:"max_series"`
+	// MaxPoints caps the steps per series of a range query.
+	MaxPoints int `yaml:"max_points"`
+	// MaxSamples caps samples loaded plus points computed by one query.
+	MaxSamples int `yaml:"max_samples"`
+	// MaxConcurrent caps queries evaluated at once; others wait.
+	MaxConcurrent int `yaml:"max_concurrent"`
 }
 
 // AIConfig enables the optional Claude-powered features: incident summaries
@@ -318,6 +336,10 @@ func Default() Config {
 				NotifyTimeout: Duration(10 * time.Second),
 				UptimeHistory: Duration(7 * day),
 				Channels:      map[string]ChannelConfig{},
+			},
+			Prometheus: PrometheusConfig{
+				Enabled: true, Timeout: Duration(30 * time.Second),
+				MaxSeries: 500, MaxPoints: 11000, MaxSamples: 5000000, MaxConcurrent: 4,
 			},
 		},
 		Agent: AgentConfig{
