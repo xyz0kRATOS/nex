@@ -2,8 +2,9 @@
 # horizontally). Secrets are optional and created by you:
 #   kubectl -n nex create secret generic nex-server \
 #     --from-literal=admin-password='...' [--from-literal=ai-api-key='sk-ant-...']
-# Without admin-password, a random one is generated and printed once in the
-# server log (kubectl -n nex logs nex-server-0).
+# Create it before the first start: admin-password is only read when the
+# first admin is created. Without it, a random one is generated and printed
+# once in the server log (kubectl -n nex logs nex-server-0).
 apiVersion: v1
 kind: Service
 metadata:
