@@ -272,6 +272,23 @@ ALTER TABLE api_tokens ADD COLUMN rate_bytes INTEGER NOT NULL DEFAULT 0`,
 	// empty = any) and the service its data is recorded under.
 	`ALTER TABLE api_tokens ADD COLUMN allowed_origins TEXT NOT NULL DEFAULT '';
 ALTER TABLE api_tokens ADD COLUMN browser_service TEXT NOT NULL DEFAULT ''`,
+	// audit log (docs/admin.md): sign-ins, user and token changes and every
+	// admin change. actor is an email, token prefix or "nexctl"; details is
+	// a JSON object that never holds secrets.
+	`CREATE TABLE audit_log (
+	id          INTEGER PRIMARY KEY,
+	ts          INTEGER NOT NULL,
+	actor_kind  TEXT NOT NULL,
+	actor_id    INTEGER NOT NULL DEFAULT 0,
+	actor       TEXT NOT NULL DEFAULT '',
+	ip          TEXT NOT NULL DEFAULT '',
+	action      TEXT NOT NULL,
+	target_type TEXT NOT NULL DEFAULT '',
+	target_id   TEXT NOT NULL DEFAULT '',
+	details     TEXT NOT NULL DEFAULT '',
+	outcome     TEXT NOT NULL
+);
+CREATE INDEX audit_log_ts ON audit_log(ts)`,
 }
 
 var logsSchema = []string{

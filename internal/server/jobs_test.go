@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/xyz0kRATOS/nex/internal/config"
+	"github.com/xyz0kRATOS/nex/internal/server/audit"
 	"github.com/xyz0kRATOS/nex/internal/server/auth"
 	"github.com/xyz0kRATOS/nex/internal/server/ingest"
 	"github.com/xyz0kRATOS/nex/internal/server/store"
@@ -86,4 +87,41 @@ func TestHourlyRollupAndRetention(t *testing.T) {
 	if keys := s.Logs.All(); len(keys) != 1 || !keys[0].Start().Equal(s.Logs.KeyFor(now).Start()) {
 		t.Errorf("logs partitions after retention: %v", keys)
 	}
+}
+
+func TestAuditRetention(t *testing.T) {
+	ctx := context.Background()
+	s, err := sqlite.Open(ctx, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	log := audit.New(s.Meta)
+	now := time.Now()
+	day := 24 * time.Hour
+	for _, age := range []time.Duration{500 * day, 366 * day, 364 * day, time.Hour} {
+		if err := log.Record(ctx, audit.Entry{TS: now.Add(-age), ActorKind: audit.ActorSystem, Action: "test"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	keep := config.Default().Server.Audit.Retention.Std()
+	j := &jobs{
+		s: s, au: auth.New(s.Meta), ret: config.Default().Server.Retention,
+		log: slog.New(slog.NewTextHandler(io.Discard, nil)), audit: log, auditKeep: keep,
+	}
+	j.retention(ctx, now)
+	p, err := log.List(ctx, audit.Filter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(p.Entries) != 2 {
+		t.Fatalf("%d entries after retention, want 2", len(p.Entries))
+	}
+	for _, e := range p.Entries {
+		if now.Sub(e.TS) > keep {
+			t.Errorf("entry from %v survived", e.TS)
+		}
+	}
+	// Without an audit log configured, retention still runs.
+	(&jobs{s: s, au: auth.New(s.Meta), ret: config.Default().Server.Retention, log: j.log}).retention(ctx, now)
 }

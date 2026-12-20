@@ -44,6 +44,8 @@ type ServerConfig struct {
 	Storage   StorageConfig   `yaml:"storage"`
 	Retention RetentionConfig `yaml:"retention"`
 	Auth      AuthConfig      `yaml:"auth"`
+	// Audit is the admin audit log (docs/admin.md).
+	Audit     AuditConfig     `yaml:"audit"`
 	Incidents IncidentsConfig `yaml:"incidents"`
 	AI        AIConfig        `yaml:"ai"`
 	Alerts    AlertsConfig    `yaml:"alerts"`
@@ -255,6 +257,13 @@ type AuthConfig struct {
 	AgentTokenFile string `yaml:"agent_token_file"`
 }
 
+// AuditConfig controls the audit log of sign-ins and admin changes kept in
+// meta.db (docs/admin.md).
+type AuditConfig struct {
+	// Retention is how long audit entries are kept.
+	Retention Duration `yaml:"retention"`
+}
+
 // AgentConfig configures nex-agent.
 type AgentConfig struct {
 	Server       AgentServer       `yaml:"server"`
@@ -358,6 +367,7 @@ func Default() Config {
 				BootstrapAdminEmail: "admin@localhost",
 				SessionTTL:          Duration(7 * day),
 			},
+			Audit:     AuditConfig{Retention: Duration(365 * day)},
 			Incidents: IncidentsConfig{Enabled: true, Sensitivity: "medium", Services: map[string]ServiceDetection{}},
 			AI: AIConfig{
 				Model: "claude-opus-5-5", Effort: "medium", Timeout: Duration(90 * time.Second), MaxTokens: 8192,

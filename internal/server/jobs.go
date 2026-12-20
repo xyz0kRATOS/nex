@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/xyz0kRATOS/nex/internal/config"
+	"github.com/xyz0kRATOS/nex/internal/server/audit"
 	"github.com/xyz0kRATOS/nex/internal/server/auth"
 	"github.com/xyz0kRATOS/nex/internal/server/ingest"
 	"github.com/xyz0kRATOS/nex/internal/server/store"
@@ -21,6 +22,9 @@ type jobs struct {
 	au  *auth.Auth
 	ret config.RetentionConfig
 	log *slog.Logger
+	// audit, when set, is pruned to auditKeep (server.audit.retention).
+	audit     *audit.Log
+	auditKeep time.Duration
 }
 
 // flushInterval is how often in-memory aggregates reach storage (tests shorten it).
@@ -110,6 +114,22 @@ func (j *jobs) retention(ctx context.Context, now time.Time) {
 		if err := prune(); err != nil {
 			j.log.Warn("retention: prune metadata", "err", err)
 		}
+	}
+	j.pruneAudit(ctx, now)
+}
+
+// pruneAudit deletes audit entries older than server.audit.retention.
+func (j *jobs) pruneAudit(ctx context.Context, now time.Time) {
+	if j.audit == nil || j.auditKeep <= 0 {
+		return
+	}
+	n, err := j.audit.Prune(ctx, now.Add(-j.auditKeep))
+	if err != nil {
+		j.log.Warn("retention: prune audit log", "err", err)
+		return
+	}
+	if n > 0 {
+		j.log.Info("retention: pruned audit log", "entries", n)
 	}
 }
 
