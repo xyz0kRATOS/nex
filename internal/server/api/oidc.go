@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 
@@ -23,6 +24,11 @@ const (
 	// failed is only in the server log.
 	ssoErrorPage = "/login?error=sso"
 )
+
+// errSSORateLimited refuses a sign-in start or callback over the client's
+// budget. Like rate-limited password attempts, these are not written to the
+// audit log (a flood would drown it) and are logged at warn.
+var errSSORateLimited = errors.New("too many sign-in attempts from this client")
 
 // Login methods reported in LoginEvent.
 const (
@@ -77,7 +83,7 @@ func (a *API) oidcLogin(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	client := a.clientKey(r)
 	if !a.ssoLimiter.allow(client) {
-		a.ssoFail(w, r, client, errors.New("too many sign-in starts"))
+		a.ssoFail(w, r, client, fmt.Errorf("start: %w", errSSORateLimited))
 		return
 	}
 	authURL, cookie, err := a.SSO.Begin(r.URL.Query().Get("next"))
@@ -112,7 +118,7 @@ func (a *API) oidcCallback(w http.ResponseWriter, r *http.Request) {
 	// Same budget as password sign-in: each callback can cost a token
 	// request to the provider.
 	if !a.limiter.allow(client) {
-		a.ssoFail(w, r, client, errors.New("too many login attempts"))
+		a.ssoFail(w, r, client, fmt.Errorf("callback: %w", errSSORateLimited))
 		return
 	}
 	res, err := a.SSO.Finish(r.Context(), flow, r.URL.Query())
@@ -149,14 +155,17 @@ func (a *API) ssoFail(w http.ResponseWriter, r *http.Request, client string, err
 		ev.Email = email[0]
 	}
 	var f *sso.Failure
+	limited := errors.Is(err, errSSORateLimited)
 	switch {
-	case errors.As(err, &f), errors.Is(err, auth.ErrNoAccount), errors.Is(err, auth.ErrEmailTaken):
+	case limited, errors.As(err, &f), errors.Is(err, auth.ErrNoAccount), errors.Is(err, auth.ErrEmailTaken):
 		a.Log.Warn("sso sign-in failed", "reason", ev.Reason, "email", ev.Email, "client", client)
 	default:
 		a.Log.Error("sso sign-in failed", "err", err, "client", client)
 	}
 	a.loginEvent(r.Context(), ev)
-	a.auditSSO(r, ev)
+	if !limited {
+		a.auditSSO(r, ev)
+	}
 	http.Redirect(w, r, ssoErrorPage, http.StatusSeeOther)
 }
 

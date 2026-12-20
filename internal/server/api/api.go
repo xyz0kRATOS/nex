@@ -211,10 +211,6 @@ func (a *API) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ip := a.clientKey(r)
-	if a.PasswordLoginDisabled {
-		writeErr(w, http.StatusForbidden, "password sign-in is disabled; use single sign-on")
-		return
-	}
 	if !a.limiter.allow(ip) {
 		w.Header().Set("Retry-After", "60")
 		writeErr(w, http.StatusTooManyRequests, "too many login attempts; try again in a minute")
@@ -225,15 +221,23 @@ func (a *API) login(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "expected JSON {email, password}")
 		return
 	}
+	// failed records a refused attempt: the email tried, never the password.
+	failed := func(reason string) {
+		a.loginEvent(r.Context(), LoginEvent{Method: LoginPassword, Email: body.Email, Reason: reason, Client: ip})
+		e := a.auditEntry(r, audit.ActionLogin)
+		e.Actor, e.Outcome = strings.ToLower(strings.TrimSpace(body.Email)), audit.OutcomeFailure
+		e.Details = map[string]any{"reason": reason}
+		a.record(r, e)
+	}
+	if a.PasswordLoginDisabled {
+		failed("password sign-in is disabled")
+		writeErr(w, http.StatusForbidden, "password sign-in is disabled; use single sign-on")
+		return
+	}
 	u, err := a.Auth.Login(r.Context(), body.Email, body.Password)
 	if err != nil {
 		if errors.Is(err, auth.ErrInvalid) {
-			a.loginEvent(r.Context(), LoginEvent{Method: LoginPassword, Email: body.Email, Reason: "invalid email or password", Client: ip})
-			// The attempted email is recorded (never the password).
-			e := a.auditEntry(r, audit.ActionLogin)
-			e.Actor, e.Outcome = strings.ToLower(strings.TrimSpace(body.Email)), audit.OutcomeFailure
-			e.Details = map[string]any{"reason": "invalid email or password"}
-			a.record(r, e)
+			failed("invalid email or password")
 			writeErr(w, http.StatusUnauthorized, "invalid email or password")
 			return
 		}

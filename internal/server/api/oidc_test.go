@@ -415,6 +415,18 @@ func TestPasswordLoginDisabled(t *testing.T) {
 	if w.Code != http.StatusForbidden || cookie(w, SessionCookie) != nil {
 		t.Fatalf("password login: %d %s", w.Code, w.Body)
 	}
+	// The refused attempt is in the audit log, like any failed sign-in.
+	if ev := e.lastEvent(); ev.Success || ev.Method != LoginPassword || ev.Reason != "password sign-in is disabled" {
+		t.Fatalf("event %+v", ev)
+	}
+	pg, err := e.audit.List(context.Background(), audit.Filter{Action: audit.ActionLogin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pg.Entries) != 1 || pg.Entries[0].Outcome != audit.OutcomeFailure || pg.Entries[0].Actor != "admin@localhost" ||
+		pg.Entries[0].Details["reason"] != "password sign-in is disabled" || strings.Contains(fmt.Sprint(pg.Entries[0].Details), "long enough") {
+		t.Fatalf("audit = %+v", pg.Entries)
+	}
 	var p providersResponse
 	w = e.do(http.MethodGet, "/api/v1/auth/providers", nil)
 	if err := json.Unmarshal(w.Body.Bytes(), &p); err != nil {
@@ -478,6 +490,20 @@ func TestSSOCallbackRateLimited(t *testing.T) {
 	e.refused(e.callback(cb, flow), "too many")
 	if e.idp.TokenRequests() != before {
 		t.Fatal("rate-limited callback still redeemed the code")
+	}
+	// Like rate-limited password attempts, refusals by the limiter stay out
+	// of the audit log (docs/admin.md); the ten forged callbacks are in it.
+	p, err := e.audit.List(context.Background(), audit.Filter{Action: audit.ActionLogin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, en := range p.Entries {
+		if strings.Contains(fmt.Sprint(en.Details["reason"]), "too many") {
+			t.Fatalf("rate-limited attempt audited: %+v", en)
+		}
+	}
+	if len(p.Entries) != 10 {
+		t.Fatalf("%d audit entries, want the 10 forged callbacks", len(p.Entries))
 	}
 }
 
