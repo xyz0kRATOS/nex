@@ -645,7 +645,7 @@ export interface TokenRates {
   bytes: number;
 }
 
-export type TokenKind = "ingest" | "read" | "browser";
+export type TokenKind = "ingest" | "read" | "browser" | "backup";
 
 export interface ApiToken {
   id: number;

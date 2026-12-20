@@ -21,6 +21,7 @@ import (
 	"github.com/xyz0kRATOS/nex/internal/server/alerts"
 	"github.com/xyz0kRATOS/nex/internal/server/audit"
 	"github.com/xyz0kRATOS/nex/internal/server/auth"
+	"github.com/xyz0kRATOS/nex/internal/server/backup"
 	"github.com/xyz0kRATOS/nex/internal/server/incidents"
 	"github.com/xyz0kRATOS/nex/internal/server/logmetric"
 	"github.com/xyz0kRATOS/nex/internal/server/query"
@@ -80,6 +81,9 @@ type API struct {
 	// settings page; ConfigSource is the file it was read from.
 	Config       config.Config
 	ConfigSource string
+	// Backups streams backups (docs/backup.md); nil when the storage
+	// backend can't make them.
+	Backups *backup.Runner
 
 	limiter    *limiter
 	aiLimiter  *limiter
@@ -127,6 +131,7 @@ func (a *API) Register(mux *http.ServeMux) {
 	a.registerLimits(mux)
 	a.registerBrowser(mux)
 	a.registerAdmin(mux)
+	a.registerBackup(mux)
 }
 
 // ------------------------------------------------------------------- auth ---

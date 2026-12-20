@@ -5,7 +5,6 @@ import (
 	"math"
 	"strings"
 	"testing"
-	"time"
 )
 
 // memQuerier serves fixed series.
@@ -315,9 +314,10 @@ func TestLimits(t *testing.T) {
 	if _, err := ev.eval(e); err == nil || !isLimit(err) {
 		t.Fatalf("sample limit: %v", err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), time.Nanosecond)
-	defer cancel()
-	time.Sleep(time.Millisecond)
+	// Cancelled up front: a 1ns timeout only expires once its timer
+	// goroutine runs, which a loaded machine can delay past a short sleep.
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
 	ev = &evaluator{ctx: ctx, q: q, n: 1, step: 1, lookback: defaultLookback, maxSeries: 100, maxSamples: 1000}
 	if _, err := ev.eval(e); err == nil {
 		t.Fatal("expired context not reported")

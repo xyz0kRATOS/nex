@@ -37,8 +37,11 @@ container's view instead.
 ## Tokens, users and sessions
 
 - API tokens are 32 random characters (`nexi_…` ingest, `nexr_…` read,
-  `nexb_…` browser; browser tokens are public by design, see
-  [Browser monitoring](#browser-monitoring)). Only
+  `nexb_…` browser, `nexk_…` backup; browser tokens are public by design, see
+  [Browser monitoring](#browser-monitoring)). A backup token can only
+  download backups, but a backup holds password and token hashes and all
+  telemetry, so guard it (and the archives) like an admin credential
+  ([Backup and restore](backup.md)). Only
   their SHA-256 hash is stored; the secret is shown once by `nexctl`.
   Revocation takes effect within 30 seconds (verification cache).
 - Ingest tokens can only send telemetry and post events; they cannot read.

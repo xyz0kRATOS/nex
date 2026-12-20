@@ -15,6 +15,7 @@ CI can post deploy markers with the same token its agents use.
 
 **Browser tokens** (`nexb_…`) are public and work only for
 [browser beacons](#browser-beacons); every endpoint here refuses them.
+**Backup tokens** (`nexk_…`) work only for [`POST /admin/backup`](#backups).
 
 Creating, changing and deleting saved searches, dashboards, SLOs and log
 metrics needs a **signed-in session** (tokens can't write) and
@@ -275,6 +276,22 @@ document; CSV has one row per record or point with a header row. For logs,
 results and streams them. In CSV, text cells starting with `=`, `+`, `-`, `@`,
 tab or carriage return are prefixed with `'` so spreadsheets don't run them as
 formulas.
+
+### Backups
+
+`POST /admin/backup` streams a backup archive (`application/gzip`,
+`Content-Disposition: attachment; filename="nex-backup-<time>.tar.gz"`).
+It takes a **backup token** (`Authorization: Bearer nexk_…`, create one with
+`nexctl token create --kind backup`) or an **admin session** with
+`Content-Type: application/json`. Other tokens and viewers get 403.
+
+The JSON body is optional for tokens: `{"meta_only": false, "since": "",
+"until": ""}`, where `since`/`until` (RFC 3339, `YYYY-MM-DD` or a duration
+ago such as `7d`) select telemetry partitions; `meta.db` is always included.
+One backup runs at a time (409 while another does). If the backup fails
+after streaming started, the connection is aborted, so the download is
+truncated and fails verification. `nexctl backup` wraps this endpoint; see
+[Backup and restore](backup.md) for the archive format.
 
 ## Prometheus-compatible API
 

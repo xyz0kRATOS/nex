@@ -144,6 +144,7 @@ nex-server config validate
 - [Scaling: ingest quotas, cardinality limits, trace sampling](docs/scaling.md)
 - [Storage backends: the telemetry storage interface](docs/storage-backends.md)
 - [Single sign-on (OpenID Connect): Google, Entra ID, Okta, Keycloak, Authentik](docs/sso.md)
+- [Backup and restore](docs/backup.md)
 - [Security notes](docs/security.md)
 - Benchmarks: [agent](docs/benchmarks/agent.md), [server](docs/benchmarks/server.md)
 - [Development](docs/development.md)

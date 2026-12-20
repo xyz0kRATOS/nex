@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"context"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -112,5 +113,26 @@ func TestLocalURL(t *testing.T) {
 		if got := LocalURL(c.listen, c.tls, "/healthz"); got != c.want {
 			t.Errorf("LocalURL(%q) = %q, want %q", c.listen, got, c.want)
 		}
+	}
+}
+
+func TestExtraCommands(t *testing.T) {
+	var ran bool
+	var got []string
+	app := testApp("", &ran)
+	app.Commands = map[string]Command{"backup": {Summary: "make a backup", Usage: "backup --out FILE", Run: func(args []string, stdout, _ io.Writer) int {
+		got = args
+		_, _ = stdout.Write([]byte("did backup"))
+		return 3
+	}}}
+	code, out, _ := run(app, "--config", "x.yaml", "backup", "--out", "b.tar.gz")
+	if code != 3 || out != "did backup" || strings.Join(got, " ") != "--config x.yaml --out b.tar.gz" || ran {
+		t.Fatalf("backup: %d %q %v ran=%v", code, out, got, ran)
+	}
+	if _, _, errs := run(app, "--help"); !strings.Contains(errs, "make a backup") || !strings.Contains(errs, "nex-test backup --out FILE") {
+		t.Errorf("help lacks the command:\n%s", errs)
+	}
+	if code, _, _ := run(app, "--config", "x.yaml", "bogus"); code != 1 && code != 2 {
+		t.Errorf("unknown command: %d", code)
 	}
 }

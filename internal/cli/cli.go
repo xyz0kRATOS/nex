@@ -15,6 +15,8 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"sort"
+	"strings"
 	"syscall"
 	"time"
 
@@ -35,10 +37,68 @@ type App struct {
 	// that name. Services have no console, so logs go to LogFile instead.
 	ServiceName string
 	LogFile     func(*config.Config) string
+	// Commands are extra subcommands, e.g. nex-server backup. They parse
+	// their own flags (see ParseArgs and LoadConfig).
+	Commands map[string]Command
+}
+
+// Command is an extra subcommand. Run gets the arguments other than the
+// command name (global flags such as --config included) and returns the
+// exit code.
+type Command struct {
+	// Usage is the one-line synopsis shown in help, e.g. "backup --out FILE".
+	Usage   string
+	Summary string
+	Run     func(args []string, stdout, stderr io.Writer) int
+}
+
+// extraCommand finds the first positional argument (skipping --config and
+// its value) and returns it with the remaining arguments when it names one
+// of app.Commands.
+func extraCommand(app App, args []string) (Command, []string, bool) {
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		switch {
+		case a == "--config" || a == "-config":
+			i++
+			continue
+		case strings.HasPrefix(a, "-"):
+			continue
+		}
+		c, ok := app.Commands[a]
+		if !ok {
+			return Command{}, nil, false
+		}
+		rest := append(append([]string{}, args[:i]...), args[i+1:]...)
+		return c, rest, true
+	}
+	return Command{}, nil, false
+}
+
+// ParseArgs parses fs allowing flags before and after positional arguments
+// and returns the positional ones.
+func ParseArgs(fs *flag.FlagSet, args []string) ([]string, error) {
+	return parseInterleaved(fs, args)
+}
+
+// LoadConfig loads the configuration for a subcommand and checks it with
+// validate.
+func LoadConfig(path string, validate func(*config.Config) error) (config.Loaded, error) {
+	l, err := config.Load(path)
+	if err != nil {
+		return l, err
+	}
+	if err := validate(&l.Config); err != nil {
+		return l, fmt.Errorf("invalid configuration:\n%w", err)
+	}
+	return l, nil
 }
 
 // Main runs the app with args (excluding the program name) and returns an exit code.
 func Main(app App, args []string, stdout, stderr io.Writer) int {
+	if c, rest, ok := extraCommand(app, args); ok {
+		return c.Run(rest, stdout, stderr)
+	}
 	fs := flag.NewFlagSet(app.Name, flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	cfgPath := fs.String("config", "", "path to nex.yaml (default: $NEX_CONFIG, ./nex.yaml, then the system path)")
@@ -47,7 +107,19 @@ func Main(app App, args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "Commands:\n  run              start (default)\n  version          print build info\n")
 		fmt.Fprintf(stderr, "  config print     print the effective config (secrets redacted)\n")
 		fmt.Fprintf(stderr, "  config validate  validate the config and exit\n")
-		fmt.Fprintf(stderr, "  healthcheck      probe the local health endpoint (for container HEALTHCHECK)\n\nFlags:\n")
+		fmt.Fprintf(stderr, "  healthcheck      probe the local health endpoint (for container HEALTHCHECK)\n")
+		names := make([]string, 0, len(app.Commands))
+		for n := range app.Commands {
+			names = append(names, n)
+		}
+		sort.Strings(names)
+		for _, n := range names {
+			fmt.Fprintf(stderr, "  %-16s %s\n", n, app.Commands[n].Summary)
+			if u := app.Commands[n].Usage; u != "" {
+				fmt.Fprintf(stderr, "  %-16s   %s %s\n", "", app.Name, u)
+			}
+		}
+		fmt.Fprintf(stderr, "\nFlags:\n")
 		fs.PrintDefaults()
 	}
 	pos, err := parseInterleaved(fs, args)

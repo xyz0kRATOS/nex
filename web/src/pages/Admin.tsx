@@ -282,6 +282,7 @@ const KIND_HELP: Record<TokenKind, string> = {
   ingest: "agents and SDKs sending telemetry (OTLP, deploy events)",
   read: "scripts and tools reading the query API (Grafana, CI)",
   browser: "the browser monitoring script on a website; public by design",
+  backup: "nexctl backup: download backups of all data (POST /api/v1/admin/backup only)",
 };
 
 type RateText = Record<keyof TokenRates, string>;
@@ -429,6 +430,7 @@ function TokensInner() {
                 <option value="ingest">ingest</option>
                 <option value="read">read</option>
                 <option value="browser">browser</option>
+                <option value="backup">backup</option>
               </select>
             </div>
             {f.kind === "ingest" && <RateFields value={rates} onChange={setRates} />}

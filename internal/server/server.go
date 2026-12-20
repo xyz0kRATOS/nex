@@ -35,6 +35,7 @@ import (
 	"github.com/xyz0kRATOS/nex/internal/server/api"
 	"github.com/xyz0kRATOS/nex/internal/server/audit"
 	"github.com/xyz0kRATOS/nex/internal/server/auth"
+	"github.com/xyz0kRATOS/nex/internal/server/backup"
 	"github.com/xyz0kRATOS/nex/internal/server/incidents"
 	"github.com/xyz0kRATOS/nex/internal/server/ingest"
 	"github.com/xyz0kRATOS/nex/internal/server/logmetric"
@@ -63,7 +64,8 @@ var App = cli.App{
 	HealthURL: func(c *config.Config) string {
 		return cli.LocalURL(c.Server.HTTP.Listen, c.Server.HTTP.TLS.Enabled(), "/healthz")
 	},
-	Run: Run,
+	Run:      Run,
+	Commands: commands,
 }
 
 // Run starts nex-server and blocks until ctx is cancelled.
@@ -84,6 +86,12 @@ func Run(ctx context.Context, l config.Loaded, log *slog.Logger) error {
 	if err := os.MkdirAll(cfg.DataDir, 0o750); err != nil {
 		return fmt.Errorf("create data dir: %w", err)
 	}
+	// One server per data directory; restore checks for it too.
+	lock, err := sqlite.LockDir(cfg.DataDir)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = lock.Unlock() }()
 	// meta.db (SQLite) holds the control plane whatever the telemetry
 	// backend; the SQLite backend also keeps telemetry in data_dir
 	// (docs/storage-backends.md).
@@ -125,6 +133,12 @@ func Run(ctx context.Context, l config.Loaded, log *slog.Logger) error {
 		s: tel, in: in, agg: agg, au: au, ret: cfg.Retention, log: log.With("component", "jobs"),
 		audit: auditLog, auditKeep: cfg.Audit.Retention.Std(),
 	}
+	// Backups (docs/backup.md) need a backend that can snapshot its files.
+	var backups *backup.Runner
+	if b, ok := tel.(store.Backupper); ok {
+		backups = &backup.Runner{B: b}
+	}
+	backupJob := newBackupJob(cfg, backups, log.With("component", "backup"))
 
 	engine := query.NewEngine(tel)
 	// Optional Claude features (docs/ai.md): off unless enabled with a key.
@@ -171,7 +185,7 @@ func Run(ctx context.Context, l config.Loaded, log *slog.Logger) error {
 			"version": version.Get(), "uptime_seconds": int64(time.Since(started).Seconds()),
 			"storage_bytes": tel.Usage(), "writer": w.Stats(), "ingested": in.Stats(), "aggregator": agg.Stats(),
 			"live_tails": hub.Subscribers(), "notifications": alertSvc.Stats(),
-			"quotas": limiter.Stats(), "cardinality": tel.Cardinality(10),
+			"quotas": limiter.Stats(), "cardinality": tel.Cardinality(10), "backup": backupJob.status(),
 			"process": map[string]any{"rss_bytes": rss, "heap_bytes": ms.HeapAlloc, "goroutines": runtime.NumGoroutine()},
 		}
 		if rumH != nil {
@@ -189,6 +203,9 @@ func Run(ctx context.Context, l config.Loaded, log *slog.Logger) error {
 	defer stop()
 	var wg sync.WaitGroup
 	wg.Go(func() { jb.run(runCtx) })
+	if cfg.Backup.Enabled && backups != nil {
+		wg.Go(func() { backupJob.run(runCtx) })
+	}
 
 	if cfg.Alerts.Enabled {
 		incMgr.OnChange = alertSvc.IncidentChanged // set before the manager runs
@@ -254,6 +271,7 @@ func Run(ctx context.Context, l config.Loaded, log *slog.Logger) error {
 		Log: log.With("component", "api"), TrustedProxies: proxies,
 		IncidentMgr: incMgr, AI: aiInfo, Summarizer: summarizer, Asker: asker, AIRequestsPerHour: cfg.AI.UserRequestsPerHour,
 		Audit: auditLog, Config: l.Config, ConfigSource: l.Source,
+		Backups: backups,
 	}
 	if ssoProv != nil {
 		apiSrv.SSO, apiSrv.PasswordLoginDisabled = ssoProv, !cfg.Auth.PasswordLoginAllowed()

@@ -47,6 +47,7 @@ const (
 	ActionTokenCreate        = "token.create"
 	ActionTokenRevoke        = "token.revoke"
 	ActionTokenRates         = "token.rates"
+	ActionBackup             = "backup.download"
 	ActionAdminRequest       = "admin.request"
 )
 

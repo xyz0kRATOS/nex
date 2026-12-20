@@ -62,6 +62,7 @@ by underscores. Precedence: defaults < file < environment.
 | `agent.sampling.probability` | `NEX_AGENT_SAMPLING_PROBABILITY` |
 | `server.rum.enabled` | `NEX_SERVER_RUM_ENABLED` |
 | `server.audit.retention` | `NEX_SERVER_AUDIT_RETENTION` |
+| `server.backup.enabled` | `NEX_SERVER_BACKUP_ENABLED` |
 
 Two extra variables are not config fields:
 
@@ -103,7 +104,8 @@ patterns must compile (RE2 syntax); incident sensitivities must be `low`,
 `clickhouse` is rejected as not implemented yet);
 `server.alerts.eval_interval` is at least 10s, `notify_timeout` between 1s and
 2m and `uptime_history` at least 1h; `server.rum` limits are within the
-ranges listed under [Browser monitoring](#browser-monitoring); and each channel needs a valid name and
+ranges listed under [Browser monitoring](#browser-monitoring); `server.backup.interval` is at
+least 1h and `keep` at least 1; and each channel needs a valid name and
 the settings its type requires (for example a webhook `url`, a PagerDuty
 `routing_key`, or an email `smtp_host`, `from` and `to`). See
 [Incidents](incidents.md) for what the detection settings do and
@@ -226,6 +228,19 @@ guide with provider examples: [Single sign-on](sso.md).
 | `server.audit.retention` | `365d` | How long audit entries (sign-ins, user and token changes, every admin change) are kept in `meta.db`. At least `1d`. |
 
 See [Administration](admin.md#audit-log) for what is recorded.
+## Backups
+
+Scheduled online backups of the data directory. On-demand backups
+(`nexctl backup`, `nex-server backup`) and restore work whatever these say;
+see [Backup and restore](backup.md).
+
+| Key | Default | Meaning |
+|---|---|---|
+| `server.backup.enabled` | `false` | Write a backup every `interval`. |
+| `server.backup.dir` | `""` | Where scheduled backups go; empty means `<data_dir>/backups`. Copy them off the machine. |
+| `server.backup.interval` | `1d` | Time between scheduled backups (at least 1h). |
+| `server.backup.keep` | `7` | Scheduled backups kept; older `nex-backup-*.tar.gz` files in `dir` are deleted. |
+| `server.backup.meta_only` | `false` | Back up `meta.db` only (users, tokens, rules, dashboards, incidents, ...), no telemetry. |
 
 ## Secrets
 

@@ -62,6 +62,27 @@ func TestTokens(t *testing.T) {
 	}
 }
 
+func TestBackupToken(t *testing.T) {
+	a := newAuth(t)
+	ctx := context.Background()
+	secret, tok, err := a.CreateToken(ctx, "cron", KindBackup)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(secret, "nexk_") || tok.Kind != KindBackup {
+		t.Fatalf("secret %q token %+v", secret, tok)
+	}
+	if _, kind, err := a.VerifyToken(ctx, secret, KindBackup); err != nil || kind != KindBackup {
+		t.Fatalf("verify: %v", err)
+	}
+	// It is good for backups only: not as a generic or read token.
+	for _, k := range []string{"", KindRead, KindIngest} {
+		if _, _, err := a.VerifyToken(ctx, secret, k); !errors.Is(err, ErrInvalid) {
+			t.Errorf("backup token accepted as %q", k)
+		}
+	}
+}
+
 func TestUsersAndSessions(t *testing.T) {
 	a := newAuth(t)
 	ctx := context.Background()

@@ -1,7 +1,7 @@
 // Command nexctl manages a nex-server installation: API tokens and users,
 // and reads the audit log.
 // It works directly on the server's data directory, so run it where the
-// data lives, e.g.:
+// data lives (except backup, which downloads from a running server), e.g.:
 //
 //	docker compose exec nex-server nexctl token create --kind ingest --name web-1
 package main
@@ -36,9 +36,10 @@ Usage:
   nexctl [--config FILE] [--data-dir DIR] <command>
 
 Commands:
-  token create --kind ingest|read --name NAME [--rate RATES]
+  token create --kind ingest|read|backup --name NAME [--rate RATES]
                                                 create a token (the secret is shown once);
-                                                --rate applies to ingest tokens only
+                                                --rate applies to ingest tokens only; backup
+                                                tokens can only download backups
   token create --kind browser --name NAME [--service SVC] [--origin URL]...
                                                 create a browser monitoring (RUM) token: its data
                                                 is recorded as SVC (default NAME), and only pages
@@ -51,6 +52,9 @@ Commands:
   user passwd --email EMAIL [--password PW]     set a password (generated if omitted)
   audit list [--actor TEXT] [--action ACTION] [--since 7d|TIME] [--limit N]
                                                 show audit log entries, newest first
+  backup --out FILE|- [--server URL] [--token TOKEN|--token-file F]
+         [--meta-only] [--since T] [--until T]  download and verify a backup from a running
+                                                server (POST /api/v1/admin/backup); see docs/backup.md
   version                                       print build info
 
 RATES are per-second ingest limits for one token, e.g.
@@ -83,6 +87,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 	if rest[0] == "version" {
 		fmt.Fprintf(stdout, "nexctl %s\n", version.Get())
 		return 0
+	}
+	if rest[0] == "backup" {
+		return backupCmd(rest[1:], *cfgPath, stdout, stderr)
 	}
 	if len(rest) < 2 {
 		fs.Usage()

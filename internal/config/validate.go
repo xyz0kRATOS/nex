@@ -46,6 +46,12 @@ func (c *Config) ValidateServer() error {
 	default:
 		errs = append(errs, fmt.Errorf(`server.storage.backend: unknown backend %q; only "sqlite" is implemented (ClickHouse is not implemented yet)`, s.Storage.Backend))
 	}
+	if s.Backup.Interval.Std() < time.Hour {
+		errs = append(errs, fmt.Errorf("server.backup.interval: must be at least 1h (got %s)", s.Backup.Interval))
+	}
+	if s.Backup.Keep < 1 {
+		errs = append(errs, fmt.Errorf("server.backup.keep: must be at least 1 (got %d)", s.Backup.Keep))
+	}
 	r := s.Retention
 	for _, d := range []struct {
 		name string
