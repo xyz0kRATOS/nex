@@ -40,6 +40,23 @@ function resolveColor(c: string): string {
   return m?.[1] ? cssVar(m[1]) : c;
 }
 
+/**
+ * Hover targets for markers: thin transparent strips over the plot whose
+ * native tooltip is the marker label (canvas lines can't have one).
+ */
+function drawMarkerHandles(u: uPlot, markers: { t: number; label: string }[]) {
+  u.over.querySelectorAll(".chart-marker").forEach((el) => el.remove());
+  for (const m of markers) {
+    const x = u.valToPos(m.t, "x");
+    if (!isFinite(x) || x < 0 || x > u.over.clientWidth) continue;
+    const el = document.createElement("div");
+    el.className = "chart-marker";
+    el.style.left = `${x}px`;
+    el.title = m.label;
+    u.over.appendChild(el);
+  }
+}
+
 export function paletteColor(i: number): string {
   return cssVar(PALETTE[i % PALETTE.length] ?? "--c1");
 }
@@ -139,6 +156,7 @@ export function Chart({
                   ctx.stroke();
                 }
                 ctx.restore();
+                drawMarkerHandles(u, markers);
               },
             ]
           : [],

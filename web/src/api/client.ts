@@ -53,4 +53,8 @@ async function request<T>(method: string, path: string, params?: Params, body?: 
 export const api = {
   get: <T>(path: string, params?: Params) => request<T>("GET", path, params),
   post: <T>(path: string, body?: unknown) => request<T>("POST", path, undefined, body),
+  put: <T>(path: string, body: unknown) => request<T>("PUT", path, undefined, body),
+  // Writes always carry a JSON body: the server rejects cookie-authenticated
+  // writes without Content-Type application/json (CSRF protection).
+  del: (path: string) => request<void>("DELETE", path, undefined, {}),
 };

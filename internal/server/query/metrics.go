@@ -26,6 +26,10 @@ const MaxPoints = 1000
 // MaxSeries caps series per metric query.
 const MaxSeries = 200
 
+// LogMetricPrefix starts the names of log-based metrics. They are counted
+// at ingest straight into the 1-minute rollups, with no raw points.
+const LogMetricPrefix = "log."
+
 // MetricName describes a metric present in storage.
 type MetricName struct {
 	Name     string   `json:"name"`
@@ -122,7 +126,8 @@ func (e *Engine) Metric(ctx context.Context, q MetricQuery, ret Retention) (Metr
 	}
 	res := MetricResult{Name: q.Name, Series: []SeriesResult{}}
 	switch {
-	case step < time.Minute && time.Since(q.From) <= ret.Raw:
+	case step < time.Minute && time.Since(q.From) <= ret.Raw && !strings.HasPrefix(q.Name, LogMetricPrefix):
+		// Log-based metrics only exist as rollups (see logmetric).
 		res.Resolution = "raw"
 	case step < time.Hour && time.Since(q.From) <= ret.OneMinute:
 		res.Resolution = "1m"

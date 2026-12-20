@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
 import { api } from "../api/client";
 import type { MetricName, MetricResult } from "../api/types";
 import { Page } from "../components/Layout";
@@ -7,7 +8,8 @@ import { alignSeries, Chart } from "../components/Chart";
 import { Empty, ErrorBox, Loading, Panel } from "../components/common";
 import { apiRange, resolveRange } from "../lib/time";
 import { fmtPctAuto, fmtUnit } from "../lib/format";
-import { useRange, useSearchParams, useSetSearch } from "../lib/hooks";
+import { useEventMarkers, useRange, useSearchParams, useSetSearch } from "../lib/hooks";
+import { ExportLinks } from "../components/Share";
 
 const AGGS = ["avg", "max", "min", "sum", "last", "rate"];
 const GROUPS = ["", "service", "host", "container"];
@@ -71,6 +73,7 @@ export function MetricsPage() {
     enabled: !!name,
     refetchInterval,
   });
+  const markers = useEventMarkers(r, { service: service || undefined, refetchInterval });
   const meta = names.data?.metrics.find((m) => m.name === name);
   const unit = agg === "rate" ? (meta?.unit === "By" ? "By/s" : "/s") : meta?.unit;
   const chart = useMemo(() => {
@@ -112,7 +115,12 @@ export function MetricsPage() {
                   onClick={() =>
                     setSearch({
                       name: m.name,
-                      agg: m.type === "sum" && m.name.endsWith(".io") ? "rate" : undefined,
+                      // Log-based metrics are counts per bucket.
+                      agg: m.name.startsWith("log.")
+                        ? "sum"
+                        : m.type === "sum" && m.name.endsWith(".io")
+                          ? "rate"
+                          : undefined,
                     })
                   }
                   title={`${m.type}${m.unit ? `, ${m.unit}` : ""} · ${m.services.filter(Boolean).join(", ") || "host"}`}
@@ -125,6 +133,11 @@ export function MetricsPage() {
               {!filtered.length && <Empty>No metrics.</Empty>}
             </div>
           )}
+          <div style={{ padding: 8 }} className="help">
+            <Link to="/log-metrics" search={(p: Record<string, unknown>) => p}>
+              Log-based metrics →
+            </Link>
+          </div>
         </Panel>
         <div className="grid" style={{ gap: 12 }}>
           <div className="toolbar" style={{ margin: 0 }}>
@@ -167,6 +180,21 @@ export function MetricsPage() {
           <Panel
             title={name ? <span className="mono">{name}</span> : "Pick a metric"}
             sub={meta ? `${meta.type}${meta.unit ? ` · ${meta.unit}` : ""}` : ""}
+            actions={
+              name ? (
+                <ExportLinks
+                  path="/metrics/query"
+                  params={{
+                    ...r,
+                    name,
+                    agg,
+                    group_by: groupBy,
+                    service,
+                    step: result.data ? `${result.data.step_seconds}s` : undefined,
+                  }}
+                />
+              ) : undefined
+            }
           >
             {!name ? (
               <Empty>Choose a metric on the left. Drag across a chart to zoom in.</Empty>
@@ -184,6 +212,7 @@ export function MetricsPage() {
                 yFormat={yFormat}
                 xRange={xRange}
                 onSelect={onSelect}
+                markers={markers}
                 spanGaps
               />
             )}

@@ -113,6 +113,54 @@ CREATE TABLE kv (
 );
 CREATE INDEX incidents_started ON incidents(started_at);
 CREATE INDEX incidents_status ON incidents(status)`,
+	// saved searches, custom dashboards, SLOs and log-based metrics.
+	// owner_id is a users.id; shared objects are visible to everyone.
+	`CREATE TABLE saved_searches (
+	id         INTEGER PRIMARY KEY,
+	owner_id   INTEGER NOT NULL,
+	name       TEXT NOT NULL,
+	query      TEXT NOT NULL,
+	range_rel  TEXT NOT NULL DEFAULT '',
+	from_ms    INTEGER NOT NULL DEFAULT 0,
+	to_ms      INTEGER NOT NULL DEFAULT 0,
+	shared     INTEGER NOT NULL DEFAULT 0,
+	created_at INTEGER NOT NULL,
+	updated_at INTEGER NOT NULL
+);
+CREATE INDEX saved_searches_owner ON saved_searches(owner_id);
+CREATE TABLE dashboards (
+	id         INTEGER PRIMARY KEY,
+	owner_id   INTEGER NOT NULL,
+	name       TEXT NOT NULL,
+	shared     INTEGER NOT NULL DEFAULT 0,
+	spec       TEXT NOT NULL,
+	created_at INTEGER NOT NULL,
+	updated_at INTEGER NOT NULL
+);
+CREATE INDEX dashboards_owner ON dashboards(owner_id);
+CREATE TABLE slos (
+	id           INTEGER PRIMARY KEY,
+	name         TEXT NOT NULL,
+	service      TEXT NOT NULL,
+	operation    TEXT NOT NULL DEFAULT '',
+	kind         TEXT NOT NULL,
+	target       REAL NOT NULL,
+	threshold_ms REAL NOT NULL DEFAULT 0,
+	window_days  INTEGER NOT NULL,
+	created_by   INTEGER NOT NULL DEFAULT 0,
+	created_at   INTEGER NOT NULL,
+	updated_at   INTEGER NOT NULL
+);
+CREATE TABLE log_metrics (
+	id               INTEGER PRIMARY KEY,
+	name             TEXT NOT NULL UNIQUE,
+	query            TEXT NOT NULL,
+	group_by_service INTEGER NOT NULL DEFAULT 0,
+	description      TEXT NOT NULL DEFAULT '',
+	created_by       INTEGER NOT NULL DEFAULT 0,
+	created_at       INTEGER NOT NULL,
+	updated_at       INTEGER NOT NULL
+)`,
 }
 
 var logsSchema = []string{

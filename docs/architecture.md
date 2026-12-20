@@ -65,6 +65,9 @@ internal/
     api/        REST API, sessions, live tail
     auth/       tokens, users, sessions, first-run bootstrap
     incidents/  detection job, incident grouping and lifecycle, storage
+    saved/      saved log searches and custom dashboards
+    slo/        SLO definitions, budget and burn-rate evaluation
+    logmetric/  log-based metrics counted at ingest
   agent/        agent wiring, self metrics, /stats
     collector/  host, docker, filetail
     hostinfo/   host identity (also from a container via /hostfs)
@@ -100,7 +103,9 @@ use it as their `HEALTHCHECK` because the distroless base has no shell or curl.
 
 ```
 <data_dir>/meta.db                      resources, services, metric series, error
-                                        fingerprints, events, users, sessions, tokens
+                                        fingerprints, events, users, sessions, tokens,
+                                        incidents, saved searches, dashboards, SLOs,
+                                        log-metric definitions
 <data_dir>/logs/logs-YYYYMMDD.db        log records + FTS5 full-text index
 <data_dir>/spans/spans-YYYYMMDD.db      spans + one summary row per trace
 <data_dir>/metrics/metrics-YYYYMMDD.db  raw metric points

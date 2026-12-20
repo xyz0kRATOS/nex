@@ -295,3 +295,110 @@ export interface Incident {
 export interface IncidentListItem extends Incident {
   root_cause?: Pick<RootCause, "name" | "kind" | "confidence" | "summary">;
 }
+
+// ---------------------------------------------------- saved objects, SLOs ---
+
+export interface SavedSearch {
+  id: number;
+  owner_id: number;
+  name: string;
+  query: string;
+  range?: string;
+  from?: number;
+  to?: number;
+  shared: boolean;
+  mine: boolean;
+}
+
+export type PanelType = "metric" | "red" | "logs" | "stat";
+export type REDShow = "rate" | "errors" | "latency";
+export type Reducer = "last" | "avg" | "sum" | "min" | "max";
+
+export interface DashboardPanel {
+  id: string;
+  title: string;
+  type: PanelType;
+  /** Grid columns (1-12) and rows (1-6). */
+  w: number;
+  h: number;
+  metric?: {
+    name: string;
+    service?: string;
+    agg?: string;
+    group_by?: string;
+    labels?: Record<string, string>;
+  };
+  red?: { service: string; operation?: string; show: REDShow };
+  logs?: { q: string };
+  stat?: { source: Exclude<PanelType, "stat">; reduce: Reducer };
+}
+
+export interface DashboardSpec {
+  panels: DashboardPanel[];
+  range?: string;
+}
+
+export interface Dashboard {
+  id: number;
+  owner_id: number;
+  name: string;
+  shared: boolean;
+  mine: boolean;
+  spec: DashboardSpec;
+  updated_at: string;
+}
+
+export interface SLOStatus {
+  sli: number | null;
+  good: number;
+  total: number;
+  error_budget: number;
+  budget_remaining: number;
+  burn_rates: { "1h": number; "6h": number; "24h": number };
+  state: "ok" | "warning" | "exhausted" | "no_data";
+  from: string;
+  to: string;
+}
+
+export interface SLO {
+  id: number;
+  name: string;
+  service: string;
+  operation?: string;
+  kind: "availability" | "latency";
+  target: number;
+  threshold_ms?: number;
+  window_days: number;
+  status: SLOStatus;
+  burndown?: [number, number][];
+}
+
+export interface LogMetric {
+  id: number;
+  name: string;
+  metric: string;
+  query: string;
+  group_by_service: boolean;
+  description?: string;
+}
+
+export interface REDWindow {
+  calls: number;
+  errors: number;
+  error_rate: number;
+  p95_ms: number;
+}
+
+export interface DeployCheck {
+  event: NexEvent;
+  before: REDWindow;
+  after: REDWindow;
+  verdict: "regression" | "ok" | "pending" | "no_data";
+  reasons?: string[];
+  window_seconds: number;
+}
+
+export interface LogCountResult {
+  step_seconds: number;
+  points: [number, number][];
+}

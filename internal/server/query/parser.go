@@ -297,3 +297,12 @@ func globToLike(p string) string {
 	r := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`, `*`, `%`)
 	return r.Replace(p)
 }
+
+// MatchesResource evaluates the host: and container: terms against a
+// record's source (for in-memory matching where resource ids aren't known).
+func (f Filter) MatchesResource(host, container string) bool {
+	if len(f.Hosts) > 0 && !anyGlob(f.Hosts, host) {
+		return false
+	}
+	return len(f.Containers) == 0 || anyGlob(f.Containers, container)
+}

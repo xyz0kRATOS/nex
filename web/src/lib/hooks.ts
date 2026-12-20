@@ -1,5 +1,9 @@
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { useCallback, useMemo } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { api } from "../api/client";
+import type { DeployCheck, NexEvent } from "../api/types";
+import { eventMarkers, type Marker } from "./markers";
 import { parseRange, type TimeRange } from "./time";
 import { useRefetchInterval } from "./refresh";
 
@@ -42,5 +46,23 @@ export function useSetSearch() {
         search: (prev: Record<string, unknown>) => ({ ...prev, ...patch }),
       } as never),
     [navigate],
+  );
+}
+
+/** Chart markers for events (deploys by default) in a range, optionally for one service. */
+export function useEventMarkers(
+  r: { from: string; to: string },
+  opts: { service?: string; kinds?: string[]; checks?: DeployCheck[]; refetchInterval?: number | false } = {},
+): Marker[] {
+  const { service, kinds, checks, refetchInterval } = opts;
+  const events = useQuery({
+    queryKey: ["events", service ?? "", r],
+    queryFn: () => api.get<{ events: NexEvent[] }>("/events", { ...r, service }),
+    refetchInterval: refetchInterval ?? false,
+  });
+  const kindKey = (kinds ?? ["deploy"]).join(",");
+  return useMemo(
+    () => eventMarkers(events.data?.events ?? [], kindKey.split(","), checks),
+    [events.data, kindKey, checks],
   );
 }

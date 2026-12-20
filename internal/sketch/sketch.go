@@ -207,3 +207,26 @@ func Decode(b []byte) *Sketch {
 	}
 	return s
 }
+
+// CountAtMost estimates how many values are <= v. Values are bucketed, so a
+// value up to 2% above v may be counted (the same relative accuracy as
+// Quantile). Used for latency SLOs: "requests faster than the threshold".
+func (s *Sketch) CountAtMost(v float64) uint64 {
+	if s.count == 0 || v < 0 {
+		return 0
+	}
+	if v >= s.max {
+		return s.count
+	}
+	n := s.zero
+	if v < minValue {
+		return n
+	}
+	limit := index(v)
+	for k, c := range s.bins {
+		if k <= limit {
+			n += c
+		}
+	}
+	return n
+}

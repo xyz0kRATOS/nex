@@ -20,7 +20,10 @@ import (
 	"github.com/xyz0kRATOS/nex/internal/config"
 	"github.com/xyz0kRATOS/nex/internal/server/auth"
 	"github.com/xyz0kRATOS/nex/internal/server/incidents"
+	"github.com/xyz0kRATOS/nex/internal/server/logmetric"
 	"github.com/xyz0kRATOS/nex/internal/server/query"
+	"github.com/xyz0kRATOS/nex/internal/server/saved"
+	"github.com/xyz0kRATOS/nex/internal/server/slo"
 	"github.com/xyz0kRATOS/nex/internal/server/store"
 )
 
@@ -38,6 +41,9 @@ type API struct {
 	Writer     *store.Writer
 	Tail       *Hub
 	Incidents  *incidents.Repo
+	Saved      *saved.Repo
+	SLOs       *slo.Service
+	LogMetrics *logmetric.Registry
 	Retention  config.RetentionConfig
 	SessionTTL time.Duration
 	Status     Status
@@ -74,6 +80,9 @@ func (a *API) Register(mux *http.ServeMux) {
 	mux.Handle("GET /api/v1/incidents", read(http.HandlerFunc(a.incidents)))
 	mux.Handle("GET /api/v1/incidents/{id}", read(http.HandlerFunc(a.incident)))
 	mux.Handle("POST /api/v1/events", a.requireIngestOrAdmin(http.HandlerFunc(a.postEvent)))
+	mux.Handle("GET /api/v1/logs/count", read(http.HandlerFunc(a.logCount)))
+	mux.Handle("GET /api/v1/services/{name}/deploys", read(http.HandlerFunc(a.deploys)))
+	a.registerObjects(mux)
 }
 
 // ------------------------------------------------------------------- auth ---

@@ -6,7 +6,9 @@ On first start the admin password is printed once in the server log
 `NEX_ADMIN_PASSWORD`. Change it with `nexctl user passwd --email admin@localhost`.
 
 Every view keeps its state in the URL (time range, query, filters), so you can
-bookmark or share any page.
+bookmark or share any page. **Copy link** in the top bar copies the current
+view with a relative range ("last 1h") turned into the absolute window it
+covers now, so whoever opens the link later sees the same data.
 
 ## Time range and refresh
 
@@ -29,7 +31,51 @@ time-series chart to zoom** into that window.
 | **Errors** | Warning-and-above messages grouped by signature (ids, numbers, IPs and quoted values ignored), with counts and first/last seen; click a pattern to see its log lines. |
 | **Traces** | Trace search by service, root operation, minimum duration and errors, newest or **slowest** first. A trace opens as a waterfall (below). |
 | **Metrics** | Every metric nex has stored, with aggregation (avg/max/min/sum/last/rate) and grouping (by service, host, container or each series). The resolution (raw, 1-minute, 1-hour) is chosen from the range. |
+| **Dashboards** | Your own and shared dashboards of panels (see below). |
+| **SLOs** | Service level objectives with SLI, error budget left, 1h/6h/24h burn rates and a budget burn-down chart. See [SLOs](slo.md). |
+| **Log-based metrics** | (from Metrics) Define a metric that counts log records matching a search. See [SLOs and log-based metrics](slo.md#log-based-metrics). |
 | **Infrastructure** | Host CPU and memory over time; per-host CPU, memory, total memory, fullest disk and uptime; per-container CPU (share of its limit), memory, share of its memory limit and restart count. |
+
+## Deploy markers and regressions
+
+Deploys (`POST /api/v1/events` with `kind: deploy`) appear as dashed vertical
+lines on the service page, Metrics and dashboard charts; hover a line for the
+deploy's title and time. On the service page each deploy is compared with
+the 15 minutes before it: if the error rate or p95 got clearly worse in the
+15 minutes after, the page shows a **possible regression** banner, the line
+turns red and the events table says why (thresholds in [API](api.md)).
+
+## Saved searches
+
+On the Logs page, **☆ Save** stores the current query with its time range
+(relative ranges stay relative). **Saved ▾** lists yours and shared ones;
+click one to open it. Any user can save private searches; admins can share
+them with everyone.
+
+## Custom dashboards
+
+**Dashboards → Create**, then **✎ Edit** to add panels:
+
+| Panel | Shows |
+|---|---|
+| Metric chart | any metric, with aggregation and grouping as on the Metrics page |
+| Service RED chart | a service's (or operation's) request rate, error rate or p50/p95/p99 |
+| Log count chart | records matching a log search over time |
+| Stat tile | one number: last, avg, sum, min or max of any of the above over the range |
+
+Panels sit in a 12-column grid: set width (1-12) and height (1-6 rows of
+110 px), and reorder them with ◀ ▶ or by dragging while editing. Dashboards
+use the shared time picker and auto-refresh, can carry a default range, and
+show deploy markers. **⤓ Export** downloads the dashboard as JSON;
+**Import JSON…** on the list creates one from such a file. Dashboards are
+private to their owner unless an admin marks them shared.
+
+## Downloads
+
+Logs search results, the traces list, a metric query, service RED and every
+dashboard panel have **⤓ CSV** and **JSON** download buttons. They download
+from the API with `format=csv|json`, so they carry the same filters and range
+as the view; a logs download holds up to 10,000 records.
 
 ## Health scores
 
