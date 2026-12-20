@@ -201,56 +201,8 @@ func (e *Engine) Logs(ctx context.Context, q LogQuery) (LogResult, error) {
 			where = append(where, "(l.ts < ? OR (l.ts = ? AND l.id < ?))")
 			args = append(args, curTS, curTS, curID)
 		}
-		if expr, ok := f.FTS(); ok {
-			where = append(where, "l.id IN (SELECT rowid FROM logs_fts WHERE logs_fts MATCH ?)")
-			args = append(args, expr)
-		} else {
-			for _, w := range f.NotWords {
-				where = append(where, `l.body NOT LIKE ? ESCAPE '\'`)
-				args = append(args, "%"+globToLike(w)+"%")
-			}
-		}
-		if len(f.Services) > 0 {
-			where = append(where, "("+likeAny("l.service", f.Services, &args)+")")
-		}
-		if len(f.NotServices) > 0 {
-			where = append(where, "NOT ("+likeAny("l.service", f.NotServices, &args)+")")
-		}
-		if f.MinSev > 0 {
-			where = append(where, "l.sev >= ?")
-			args = append(args, f.MinSev)
-		}
-		if f.MaxSev > 0 {
-			where = append(where, "l.sev <= ?")
-			args = append(args, f.MaxSev)
-		}
-		if f.TraceID != nil {
-			where = append(where, "l.trace_id = ?")
-			args = append(args, f.TraceID)
-		}
-		if f.SpanID != nil {
-			where = append(where, "l.span_id = ?")
-			args = append(args, f.SpanID)
-		}
-		if f.FP != 0 {
-			// "fp <> 0" lets SQLite use the partial fingerprint index.
-			where = append(where, "l.fp <> 0 AND l.fp = ?")
-			args = append(args, f.FP)
-		}
-		if resIDs != nil {
-			where = append(where, "l.resource_id IN ("+placeholders(len(resIDs))+")")
-			for _, id := range resIDs {
-				args = append(args, id)
-			}
-		}
-		for _, a := range f.Attrs {
-			op := "="
-			if a.Neg {
-				op = "IS NOT"
-			}
-			where = append(where, "json_extract(l.attrs, ?) "+op+" ?")
-			args = append(args, `$."`+strings.ReplaceAll(a.Key, `"`, ``)+`"`, a.Value)
-		}
+		w, a := logWhere(f, resIDs)
+		where, args = append(where, w...), append(args, a...)
 		args = append(args, limit+1-len(rows))
 		sqlText := `SELECT l.id, l.ts, l.service, l.sev, l.sev_text, l.body, l.trace_id, l.span_id, l.fp, l.attrs, l.resource_id
 			FROM logs l WHERE ` + strings.Join(where, " AND ") + ` ORDER BY l.ts DESC, l.id DESC LIMIT ?`
@@ -303,6 +255,62 @@ func (e *Engine) Logs(ctx context.Context, q LogQuery) (LogResult, error) {
 		res.Logs = append(res.Logs, r.e)
 	}
 	return res, nil
+}
+
+// logWhere builds the SQL conditions (on alias l) for a filter, except the
+// time range. resIDs, when non-nil, restricts to those resources.
+func logWhere(f Filter, resIDs []int64) (where []string, args []any) {
+	if expr, ok := f.FTS(); ok {
+		where = append(where, "l.id IN (SELECT rowid FROM logs_fts WHERE logs_fts MATCH ?)")
+		args = append(args, expr)
+	} else {
+		for _, w := range f.NotWords {
+			where = append(where, `l.body NOT LIKE ? ESCAPE '\'`)
+			args = append(args, "%"+globToLike(w)+"%")
+		}
+	}
+	if len(f.Services) > 0 {
+		where = append(where, "("+likeAny("l.service", f.Services, &args)+")")
+	}
+	if len(f.NotServices) > 0 {
+		where = append(where, "NOT ("+likeAny("l.service", f.NotServices, &args)+")")
+	}
+	if f.MinSev > 0 {
+		where = append(where, "l.sev >= ?")
+		args = append(args, f.MinSev)
+	}
+	if f.MaxSev > 0 {
+		where = append(where, "l.sev <= ?")
+		args = append(args, f.MaxSev)
+	}
+	if f.TraceID != nil {
+		where = append(where, "l.trace_id = ?")
+		args = append(args, f.TraceID)
+	}
+	if f.SpanID != nil {
+		where = append(where, "l.span_id = ?")
+		args = append(args, f.SpanID)
+	}
+	if f.FP != 0 {
+		// "fp <> 0" lets SQLite use the partial fingerprint index.
+		where = append(where, "l.fp <> 0 AND l.fp = ?")
+		args = append(args, f.FP)
+	}
+	if resIDs != nil {
+		where = append(where, "l.resource_id IN ("+placeholders(len(resIDs))+")")
+		for _, id := range resIDs {
+			args = append(args, id)
+		}
+	}
+	for _, a := range f.Attrs {
+		op := "="
+		if a.Neg {
+			op = "IS NOT"
+		}
+		where = append(where, "json_extract(l.attrs, ?) "+op+" ?")
+		args = append(args, `$."`+strings.ReplaceAll(a.Key, `"`, ``)+`"`, a.Value)
+	}
+	return where, args
 }
 
 func hexOrEmpty(b []byte) string {

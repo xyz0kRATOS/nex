@@ -27,6 +27,7 @@ import (
 
 	"github.com/xyz0kRATOS/nex/internal/fingerprint"
 	"github.com/xyz0kRATOS/nex/internal/otlprecv"
+	"github.com/xyz0kRATOS/nex/internal/server/logmetric"
 	"github.com/xyz0kRATOS/nex/internal/server/store"
 )
 
@@ -48,6 +49,10 @@ type Ingester struct {
 	// could create thousands of partitions (and future-dated ones would
 	// never age out).
 	Window Window
+
+	// LogMetrics, when set, counts records matching log-based metric
+	// definitions. With none defined it costs one atomic load per request.
+	LogMetrics *logmetric.Registry
 
 	fpMu sync.Mutex
 	fps  map[fpKey]*fpStat
@@ -110,6 +115,8 @@ type res struct {
 	id        int64
 	service   string
 	namespace string
+	host      string
+	container string
 }
 
 func (in *Ingester) resource(ctx context.Context, r *resourcepb.Resource) (res, error) {
@@ -125,7 +132,7 @@ func (in *Ingester) resource(ctx context.Context, r *resourcepb.Resource) (res, 
 	if err != nil {
 		return res{}, fmt.Errorf("resource: %w", err)
 	}
-	return res{id: id, service: svc, namespace: attrs["service.namespace"]}, nil
+	return res{id: id, service: svc, namespace: attrs["service.namespace"], host: attrs["host.name"], container: attrs["container.name"]}, nil
 }
 
 // ------------------------------------------------------------------ logs ---
@@ -134,6 +141,7 @@ func (in *Ingester) resource(ctx context.Context, r *resourcepb.Resource) (res, 
 func (in *Ingester) ConsumeLogs(ctx context.Context, req *collogspb.ExportLogsServiceRequest) error {
 	b := &store.Batch{}
 	now := time.Now().UnixNano()
+	lm := in.LogMetrics.Current()
 	for _, rl := range req.ResourceLogs {
 		r, err := in.resource(ctx, rl.GetResource())
 		if err != nil {
@@ -148,6 +156,12 @@ func (in *Ingester) ConsumeLogs(ctx context.Context, req *collogspb.ExportLogsSe
 				row := in.logRow(r, lr, now)
 				b.Logs = append(b.Logs, row)
 				newest = max(newest, row.TS)
+				if lm != nil {
+					lm.Observe(ctx, &logmetric.Record{
+						TS: row.TS, Service: row.Service, Host: r.host, Container: r.container, Sev: row.Sev,
+						Body: row.Body, TraceID: row.TraceID, SpanID: row.SpanID, FP: row.FP, Attrs: row.Attrs,
+					})
+				}
 				if ev, ok := eventFrom(r, lr, row); ok {
 					b.Events = append(b.Events, ev)
 				}

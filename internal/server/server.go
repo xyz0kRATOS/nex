@@ -34,7 +34,10 @@ import (
 	"github.com/xyz0kRATOS/nex/internal/server/auth"
 	"github.com/xyz0kRATOS/nex/internal/server/incidents"
 	"github.com/xyz0kRATOS/nex/internal/server/ingest"
+	"github.com/xyz0kRATOS/nex/internal/server/logmetric"
 	"github.com/xyz0kRATOS/nex/internal/server/query"
+	"github.com/xyz0kRATOS/nex/internal/server/saved"
+	"github.com/xyz0kRATOS/nex/internal/server/slo"
 	"github.com/xyz0kRATOS/nex/internal/server/store"
 	"github.com/xyz0kRATOS/nex/internal/version"
 	"github.com/xyz0kRATOS/nex/internal/webui"
@@ -83,6 +86,11 @@ func Run(ctx context.Context, l config.Loaded, log *slog.Logger) error {
 	in.Window.Logs = cfg.Retention.Logs.Std()
 	in.Window.Spans = cfg.Retention.Traces.Std()
 	in.Window.Points = cfg.Retention.MetricsRaw.Std()
+	logMetrics := logmetric.NewRegistry(st.Meta, st, agg)
+	if err := logMetrics.Load(ctx); err != nil {
+		return fmt.Errorf("load log metrics: %w", err)
+	}
+	in.LogMetrics = logMetrics
 	jb := &jobs{s: st, in: in, agg: agg, au: au, ret: cfg.Retention, log: log.With("component", "jobs")}
 
 	started := time.Now()
@@ -169,6 +177,7 @@ func Run(ctx context.Context, l config.Loaded, log *slog.Logger) error {
 	mux.Handle("/v1/", ingestAuthHTTP(au, otlpMux))
 	(&api.API{
 		Engine: engine, Auth: au, Store: st, Writer: w, Tail: hub, Incidents: incMgr.Repo(),
+		Saved: saved.New(st.Meta), SLOs: slo.New(st.Meta, engine), LogMetrics: logMetrics,
 		Retention: cfg.Retention, SessionTTL: cfg.Auth.SessionTTL.Std(), Status: statusFn,
 		Log: log.With("component", "api"), TrustedProxies: proxies,
 	}).Register(mux)

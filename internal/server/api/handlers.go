@@ -40,6 +40,10 @@ func (a *API) services(w http.ResponseWriter, r *http.Request) {
 
 // GET /api/v1/services/{name}/red?operation&from&to&step
 func (a *API) red(w http.ResponseWriter, r *http.Request) {
+	format, ok := exportFormat(w, r)
+	if !ok {
+		return
+	}
 	from, to, err := timeRange(r)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
@@ -54,6 +58,13 @@ func (a *API) red(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		a.internal(w, err)
 		return
+	}
+	if format == "csv" {
+		writeREDCSV(w, r.PathValue("name"), pts)
+		return
+	}
+	if format == "json" {
+		w.Header().Set("Content-Disposition", attachment("nex-red", "json"))
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"service": r.PathValue("name"), "points": pts})
 }
@@ -75,6 +86,10 @@ func (a *API) edges(w http.ResponseWriter, r *http.Request) {
 
 // GET /api/v1/logs?q&from&to&limit&cursor
 func (a *API) logs(w http.ResponseWriter, r *http.Request) {
+	format, ok := exportFormat(w, r)
+	if !ok {
+		return
+	}
 	from, to, err := timeRange(r)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
@@ -83,6 +98,10 @@ func (a *API) logs(w http.ResponseWriter, r *http.Request) {
 	f, err := query.Parse(r.URL.Query().Get("q"))
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, "q: "+err.Error())
+		return
+	}
+	if format != "" {
+		a.exportLogs(w, r, format, f, from, to)
 		return
 	}
 	res, err := a.Engine.Logs(r.Context(), query.LogQuery{Filter: f, From: from, To: to, Limit: intParam(r, "limit", 200), Cursor: r.URL.Query().Get("cursor")})
@@ -114,6 +133,10 @@ func (a *API) topErrors(w http.ResponseWriter, r *http.Request) {
 
 // GET /api/v1/traces?service&root_service&name&min_duration&errors&from&to&limit
 func (a *API) traces(w http.ResponseWriter, r *http.Request) {
+	format, ok := exportFormat(w, r)
+	if !ok {
+		return
+	}
 	from, to, err := timeRange(r)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
@@ -133,6 +156,13 @@ func (a *API) traces(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		a.internal(w, err)
 		return
+	}
+	if format == "csv" {
+		writeTracesCSV(w, out)
+		return
+	}
+	if format == "json" {
+		w.Header().Set("Content-Disposition", attachment("nex-traces", "json"))
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"traces": out})
 }
@@ -219,6 +249,10 @@ func (a *API) metricNames(w http.ResponseWriter, r *http.Request) {
 
 // GET /api/v1/metrics/query?name&service&label.<k>=v&host&container&from&to&step&agg&group_by
 func (a *API) metricQuery(w http.ResponseWriter, r *http.Request) {
+	format, ok := exportFormat(w, r)
+	if !ok {
+		return
+	}
 	from, to, err := timeRange(r)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
@@ -258,6 +292,13 @@ func (a *API) metricQuery(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
+	}
+	if format == "csv" {
+		writeMetricCSV(w, res)
+		return
+	}
+	if format == "json" {
+		w.Header().Set("Content-Disposition", attachment("nex-metric", "json"))
 	}
 	writeJSON(w, http.StatusOK, res)
 }

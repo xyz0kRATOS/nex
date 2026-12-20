@@ -25,7 +25,7 @@ func rsrc(service string) *resourcepb.Resource {
 	return &resourcepb.Resource{Attributes: []*commonpb.KeyValue{otlpx.Str("service.name", service), otlpx.Str("host.name", "h1")}}
 }
 
-func setup(t *testing.T) (*store.Store, *Ingester, *Aggregator, func()) {
+func setup(t testing.TB) (*store.Store, *Ingester, *Aggregator, func()) {
 	t.Helper()
 	s, err := store.Open(context.Background(), t.TempDir())
 	if err != nil {

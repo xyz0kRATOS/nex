@@ -60,3 +60,30 @@ func TestMergeAndEncode(t *testing.T) {
 		t.Error("empty sketch quantile should be 0")
 	}
 }
+
+func TestCountAtMost(t *testing.T) {
+	s := New()
+	for i := 1; i <= 1000; i++ {
+		s.Add(float64(i))
+	}
+	s.Add(0)
+	cases := []struct {
+		v      float64
+		lo, hi uint64
+	}{
+		{-1, 0, 0},
+		{0, 1, 1},
+		{100, 98, 103},
+		{500, 495, 511},
+		{1000, 1001, 1001},
+		{5000, 1001, 1001},
+	}
+	for _, c := range cases {
+		if got := s.CountAtMost(c.v); got < c.lo || got > c.hi {
+			t.Errorf("CountAtMost(%v) = %d, want [%d, %d]", c.v, got, c.lo, c.hi)
+		}
+	}
+	if New().CountAtMost(10) != 0 {
+		t.Error("empty sketch")
+	}
+}
