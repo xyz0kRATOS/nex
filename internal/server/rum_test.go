@@ -15,7 +15,7 @@ import (
 	tracepb "go.opentelemetry.io/proto/otlp/trace/v1"
 
 	"github.com/xyz0kRATOS/nex/internal/server/auth"
-	"github.com/xyz0kRATOS/nex/internal/server/store"
+	"github.com/xyz0kRATOS/nex/internal/server/store/sqlite"
 )
 
 // TestBrowserMonitoring covers browser tokens end to end: what they may and
@@ -26,7 +26,7 @@ func TestBrowserMonitoring(t *testing.T) {
 	ctx := context.Background()
 
 	// nexctl works on the data directory of a running server; do the same.
-	st, err := store.Open(ctx, ts.cfg.Server.DataDir)
+	st, err := sqlite.Open(ctx, ts.cfg.Server.DataDir)
 	if err != nil {
 		t.Fatal(err)
 	}

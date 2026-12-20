@@ -19,7 +19,7 @@ import (
 
 	"github.com/xyz0kRATOS/nex/internal/config"
 	"github.com/xyz0kRATOS/nex/internal/server/auth"
-	"github.com/xyz0kRATOS/nex/internal/server/store"
+	"github.com/xyz0kRATOS/nex/internal/server/store/sqlite"
 	"github.com/xyz0kRATOS/nex/internal/version"
 )
 
@@ -97,7 +97,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	st, err := store.Open(ctx, dir)
+	st, err := sqlite.Open(ctx, dir)
 	if err != nil {
 		fmt.Fprintf(stderr, "nexctl: %v\n", err)
 		return 1

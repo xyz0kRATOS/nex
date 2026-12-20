@@ -17,7 +17,7 @@ import (
 	"github.com/xyz0kRATOS/nex/internal/server/alerts"
 	"github.com/xyz0kRATOS/nex/internal/server/auth"
 	"github.com/xyz0kRATOS/nex/internal/server/query"
-	"github.com/xyz0kRATOS/nex/internal/server/store"
+	"github.com/xyz0kRATOS/nex/internal/server/store/sqlite"
 	"github.com/xyz0kRATOS/nex/internal/server/uptime"
 )
 
@@ -30,7 +30,7 @@ type alertsEnv struct {
 func newAlertsEnv(t *testing.T) *alertsEnv {
 	t.Helper()
 	ctx := context.Background()
-	st, err := store.Open(ctx, t.TempDir())
+	st, err := sqlite.Open(ctx, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}

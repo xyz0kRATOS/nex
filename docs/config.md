@@ -31,6 +31,7 @@ by underscores. Precedence: defaults < file < environment.
 | `log.level` | `NEX_LOG_LEVEL` |
 | `server.http.listen` | `NEX_SERVER_HTTP_LISTEN` |
 | `server.http.trusted_proxies` | `NEX_SERVER_HTTP_TRUSTED_PROXIES` (comma-separated) |
+| `server.storage.backend` | `NEX_SERVER_STORAGE_BACKEND` |
 | `server.retention.logs` | `NEX_SERVER_RETENTION_LOGS` |
 | `server.auth.bootstrap_admin_password` | `NEX_SERVER_AUTH_BOOTSTRAP_ADMIN_PASSWORD` |
 | `agent.server.endpoint` | `NEX_AGENT_SERVER_ENDPOINT` |
@@ -93,6 +94,8 @@ at least 1s; integration types must be known presets; custom redaction
 patterns must compile (RE2 syntax); incident sensitivities must be `low`,
 `medium` or `high` (per-service `error_rate` between 0 and 1);
 `server.http.public_url` must be an absolute http(s) URL;
+`server.storage.backend` must be `sqlite` (the only backend implemented;
+`clickhouse` is rejected as not implemented yet);
 `server.alerts.eval_interval` is at least 10s, `notify_timeout` between 1s and
 2m and `uptime_history` at least 1h; `server.rum` limits are within the
 ranges listed under [Browser monitoring](#browser-monitoring); and each channel needs a valid name and
@@ -100,6 +103,16 @@ the settings its type requires (for example a webhook `url`, a PagerDuty
 `routing_key`, or an email `smtp_host`, `from` and `to`). See
 [Incidents](incidents.md) for what the detection settings do and
 [Alerts](alerts.md) for channels.
+
+## Storage
+
+| Key | Default | Meaning |
+|---|---|---|
+| `server.data_dir` | `/var/lib/nex` (Windows: `%ProgramData%\nex\server`) | Where `meta.db` and, with the SQLite backend, the telemetry files live. |
+| `server.storage.backend` | `sqlite` | Telemetry storage backend. Only `sqlite` is implemented. |
+
+Storage goes through a backend interface so a ClickHouse backend can be added
+for larger installs; see [Storage backends](storage-backends.md).
 
 ## AI features
 

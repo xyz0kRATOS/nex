@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/xyz0kRATOS/nex/internal/server/store"
 	"github.com/xyz0kRATOS/nex/internal/sketch"
 )
 
@@ -106,7 +107,7 @@ func (e *Engine) DeployChecks(ctx context.Context, service string, from, to time
 
 func (e *Engine) redWindow(ctx context.Context, service string, from, to time.Time) (REDWindow, error) {
 	acc := &redAcc{sk: sketch.New()}
-	err := e.redRows(ctx, "service_red", "service = ?", []any{service}, from, to, time.Minute, func(_ int64, _, _ string, calls, errs uint64, sk *sketch.Sketch) {
+	err := e.redRows(ctx, store.REDServices, redFilter{a: &service}, from, to, time.Minute, func(_ int64, _, _ string, calls, errs uint64, sk *sketch.Sketch) {
 		acc.calls += calls
 		acc.errors += errs
 		acc.sk.Merge(sk)

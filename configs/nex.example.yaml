@@ -32,6 +32,10 @@ server:
     grpc_listen: ":4317"
   # On Windows the default is %ProgramData%\nex\server.
   data_dir: /var/lib/nex
+  storage:
+    # Telemetry storage backend. Only "sqlite" (time-partitioned files under
+    # data_dir) is implemented; see docs/storage-backends.md.
+    backend: sqlite
   retention:
     logs: 7d
     traces: 3d

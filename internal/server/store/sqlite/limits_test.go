@@ -1,4 +1,4 @@
-package store
+package sqlite
 
 import (
 	"context"
@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"testing"
 	"time"
+
+	"github.com/xyz0kRATOS/nex/internal/server/store"
 )
 
 // oldHashAttrs is the original implementation; stored hashes must not change.
@@ -44,7 +46,7 @@ func TestHashUnchanged(t *testing.T) {
 		if got, want := HashAttrs(name, attrs), oldHashAttrs(name, attrs); got != want {
 			t.Fatalf("HashAttrs changed for %v", attrs)
 		}
-		// Series identity: name + labels + resource id, as SeriesID always hashed it.
+		// store.Series identity: name + labels + resource id, as SeriesID always hashed it.
 		rid := int64(r.IntN(1e6))
 		key := map[string]string{"\x00resource": strconv.FormatInt(rid, 10)}
 		for k, v := range attrs {
@@ -60,16 +62,16 @@ func TestHashUnchanged(t *testing.T) {
 func TestSeriesCaps(t *testing.T) {
 	s := openTest(t)
 	ctx := context.Background()
-	s.SetLimits(Limits{MaxSeries: 5, MaxSeriesPerMetric: 3, MaxResources: 2, ActiveWindow: time.Hour})
-	ser := func(name string, i int) Series {
-		return Series{Name: name, Type: MetricGauge, ResourceID: 1, Labels: map[string]string{"i": strconv.Itoa(i)}}
+	s.SetLimits(store.Limits{MaxSeries: 5, MaxSeriesPerMetric: 3, MaxResources: 2, ActiveWindow: time.Hour})
+	ser := func(name string, i int) store.Series {
+		return store.Series{Name: name, Type: store.MetricGauge, ResourceID: 1, Labels: map[string]string{"i": strconv.Itoa(i)}}
 	}
 	for i := range 3 {
 		if _, err := s.SeriesID(ctx, ser("a", i)); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if _, err := s.SeriesID(ctx, ser("a", 3)); !errors.Is(err, ErrCardinality) {
+	if _, err := s.SeriesID(ctx, ser("a", 3)); !errors.Is(err, store.ErrCardinality) {
 		t.Fatalf("per-metric cap: %v", err)
 	}
 	// Known series still resolve.
@@ -81,7 +83,7 @@ func TestSeriesCaps(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, err := s.SeriesID(ctx, ser("c", 0)); !errors.Is(err, ErrCardinality) {
+	if _, err := s.SeriesID(ctx, ser("c", 0)); !errors.Is(err, store.ErrCardinality) {
 		t.Fatalf("global cap: %v", err)
 	}
 	// Overflow series: one per metric and resource, separate budget.
@@ -112,11 +114,11 @@ func TestSeriesCaps(t *testing.T) {
 
 	// Resources.
 	for i := range 2 {
-		if _, err := s.ResourceID(ctx, Resource{Service: "svc", Attrs: map[string]string{"service.name": "svc", "i": strconv.Itoa(i)}}); err != nil {
+		if _, err := s.ResourceID(ctx, store.Resource{Service: "svc", Attrs: map[string]string{"service.name": "svc", "i": strconv.Itoa(i)}}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if _, err := s.ResourceID(ctx, Resource{Service: "svc", Attrs: map[string]string{"service.name": "svc", "i": "x"}}); !errors.Is(err, ErrCardinality) {
+	if _, err := s.ResourceID(ctx, store.Resource{Service: "svc", Attrs: map[string]string{"service.name": "svc", "i": "x"}}); !errors.Is(err, store.ErrCardinality) {
 		t.Fatalf("resource cap: %v", err)
 	}
 	ov, err := s.OverflowResourceID(ctx, "svc")
@@ -133,14 +135,14 @@ func TestSeriesCaps(t *testing.T) {
 func TestOverflowBudgetAndGlobalResource(t *testing.T) {
 	s := openTest(t)
 	ctx := context.Background()
-	s.SetLimits(Limits{MaxSeries: 1, MaxResources: 1, ActiveWindow: time.Hour})
+	s.SetLimits(store.Limits{MaxSeries: 1, MaxResources: 1, ActiveWindow: time.Hour})
 	// Overflow budget is max(100, limit/10) = 100 entries.
 	for i := range 100 {
-		if _, err := s.OverflowSeriesID(ctx, Series{Name: fmt.Sprint("m", i), ResourceID: 1}); err != nil {
+		if _, err := s.OverflowSeriesID(ctx, store.Series{Name: fmt.Sprint("m", i), ResourceID: 1}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if _, err := s.OverflowSeriesID(ctx, Series{Name: "m-extra", ResourceID: 1}); !errors.Is(err, ErrCardinality) {
+	if _, err := s.OverflowSeriesID(ctx, store.Series{Name: "m-extra", ResourceID: 1}); !errors.Is(err, store.ErrCardinality) {
 		t.Fatalf("overflow budget: %v", err)
 	}
 	// Per-service overflow resources share the budget; past it, one global
@@ -162,12 +164,12 @@ func TestOverflowBudgetAndGlobalResource(t *testing.T) {
 func TestCacheSweep(t *testing.T) {
 	s := openTest(t)
 	ctx := context.Background()
-	s.SetLimits(Limits{MaxSeries: 2, ActiveWindow: time.Minute})
-	a, _ := s.SeriesID(ctx, Series{Name: "a", ResourceID: 1})
-	if _, err := s.SeriesID(ctx, Series{Name: "b", ResourceID: 1}); err != nil {
+	s.SetLimits(store.Limits{MaxSeries: 2, ActiveWindow: time.Minute})
+	a, _ := s.SeriesID(ctx, store.Series{Name: "a", ResourceID: 1})
+	if _, err := s.SeriesID(ctx, store.Series{Name: "b", ResourceID: 1}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.SeriesID(ctx, Series{Name: "c", ResourceID: 1}); !errors.Is(err, ErrCardinality) {
+	if _, err := s.SeriesID(ctx, store.Series{Name: "c", ResourceID: 1}); !errors.Is(err, store.ErrCardinality) {
 		t.Fatal("cap")
 	}
 	// Age every entry past the active window, then sweep via FlushMeta.
@@ -182,11 +184,11 @@ func TestCacheSweep(t *testing.T) {
 	if n := s.Cardinality(10).Series.Active; n != 0 {
 		t.Fatalf("active after sweep = %d", n)
 	}
-	if _, err := s.SeriesID(ctx, Series{Name: "c", ResourceID: 1}); err != nil {
+	if _, err := s.SeriesID(ctx, store.Series{Name: "c", ResourceID: 1}); err != nil {
 		t.Fatalf("after sweep: %v", err)
 	}
 	// A swept series that comes back keeps its id (looked up in meta.db).
-	if a2, err := s.SeriesID(ctx, Series{Name: "a", ResourceID: 1}); err != nil || a2 != a {
+	if a2, err := s.SeriesID(ctx, store.Series{Name: "a", ResourceID: 1}); err != nil || a2 != a {
 		t.Fatalf("re-resolved id %d, want %d (%v)", a2, a, err)
 	}
 	if len(s.series.ids) > 2 {
@@ -200,9 +202,9 @@ func BenchmarkSeriesIDHit(b *testing.B) {
 		b.Fatal(err)
 	}
 	defer s.Close()
-	s.SetLimits(Limits{MaxSeries: 100_000, MaxSeriesPerMetric: 20_000, ActiveWindow: time.Hour})
+	s.SetLimits(store.Limits{MaxSeries: 100_000, MaxSeriesPerMetric: 20_000, ActiveWindow: time.Hour})
 	ctx := context.Background()
-	sr := Series{Name: "system.cpu.time", ResourceID: 12345, Labels: map[string]string{"cpu": "3", "state": "user"}}
+	sr := store.Series{Name: "system.cpu.time", ResourceID: 12345, Labels: map[string]string{"cpu": "3", "state": "user"}}
 	if _, err := s.SeriesID(ctx, sr); err != nil {
 		b.Fatal(err)
 	}
@@ -221,15 +223,15 @@ func BenchmarkSeriesIDRejected(b *testing.B) {
 		b.Fatal(err)
 	}
 	defer s.Close()
-	s.SetLimits(Limits{MaxSeries: 1, ActiveWindow: time.Hour})
+	s.SetLimits(store.Limits{MaxSeries: 1, ActiveWindow: time.Hour})
 	ctx := context.Background()
-	_, _ = s.SeriesID(ctx, Series{Name: "x", ResourceID: 1})
-	sr := Series{Name: "attack", ResourceID: 1, Labels: map[string]string{"id": "0"}}
+	_, _ = s.SeriesID(ctx, store.Series{Name: "x", ResourceID: 1})
+	sr := store.Series{Name: "attack", ResourceID: 1, Labels: map[string]string{"id": "0"}}
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := range b.N {
 		sr.Labels["id"] = strconv.Itoa(i)
-		if _, err := s.SeriesID(ctx, sr); !errors.Is(err, ErrCardinality) {
+		if _, err := s.SeriesID(ctx, sr); !errors.Is(err, store.ErrCardinality) {
 			b.Fatal(err)
 		}
 	}

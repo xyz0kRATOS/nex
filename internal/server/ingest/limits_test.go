@@ -24,6 +24,7 @@ import (
 	"github.com/xyz0kRATOS/nex/internal/sampling"
 	"github.com/xyz0kRATOS/nex/internal/server/quota"
 	"github.com/xyz0kRATOS/nex/internal/server/store"
+	"github.com/xyz0kRATOS/nex/internal/server/store/sqlite"
 )
 
 func TestSeriesOverflowAndDrop(t *testing.T) {
@@ -215,7 +216,7 @@ type redTotals struct {
 	stored     int
 }
 
-func collectRED(t *testing.T, s *store.Store, at time.Time) redTotals {
+func collectRED(t *testing.T, s *sqlite.Store, at time.Time) redTotals {
 	t.Helper()
 	ctx := context.Background()
 	out := redTotals{red: map[string][3]float64{}, edges: map[string][3]float64{}}

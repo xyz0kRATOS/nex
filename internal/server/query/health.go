@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/xyz0kRATOS/nex/internal/analysis"
+	"github.com/xyz0kRATOS/nex/internal/server/store"
 	"github.com/xyz0kRATOS/nex/internal/sketch"
 )
 
@@ -38,7 +39,7 @@ func (e *Engine) Health(ctx context.Context, to time.Time) (HealthResult, error)
 		sk          *sketch.Sketch
 	}
 	svc := map[string]*acc{}
-	err := e.redRows(ctx, "service_red", "", nil, from, to, time.Minute, func(_ int64, s, _ string, calls, errs uint64, sk *sketch.Sketch) {
+	err := e.redRows(ctx, store.REDServices, redFilter{}, from, to, time.Minute, func(_ int64, s, _ string, calls, errs uint64, sk *sketch.Sketch) {
 		a := svc[s]
 		if a == nil {
 			a = &acc{sk: sketch.New()}
@@ -52,7 +53,7 @@ func (e *Engine) Health(ctx context.Context, to time.Time) (HealthResult, error)
 		return res, err
 	}
 	edges := map[[2]string]*acc{}
-	err = e.redRows(ctx, "service_edges", "", nil, from, to, time.Minute, func(_ int64, p, c string, calls, errs uint64, sk *sketch.Sketch) {
+	err = e.redRows(ctx, store.REDEdges, redFilter{}, from, to, time.Minute, func(_ int64, p, c string, calls, errs uint64, sk *sketch.Sketch) {
 		k := [2]string{p, c}
 		a := edges[k]
 		if a == nil {
@@ -137,7 +138,7 @@ func (e *Engine) baselines(ctx context.Context, before time.Time) (map[string]fl
 	}
 	from := before.Add(-24 * time.Hour)
 	svc := map[string]*sketch.Sketch{}
-	err := e.redRows(ctx, "service_red", "", nil, from, before, time.Minute, func(_ int64, s, _ string, _, _ uint64, sk *sketch.Sketch) {
+	err := e.redRows(ctx, store.REDServices, redFilter{}, from, before, time.Minute, func(_ int64, s, _ string, _, _ uint64, sk *sketch.Sketch) {
 		if svc[s] == nil {
 			svc[s] = sketch.New()
 		}
@@ -147,7 +148,7 @@ func (e *Engine) baselines(ctx context.Context, before time.Time) (map[string]fl
 		return nil, nil, err
 	}
 	edges := map[[2]string]*sketch.Sketch{}
-	err = e.redRows(ctx, "service_edges", "", nil, from, before, time.Minute, func(_ int64, p, c string, _, _ uint64, sk *sketch.Sketch) {
+	err = e.redRows(ctx, store.REDEdges, redFilter{}, from, before, time.Minute, func(_ int64, p, c string, _, _ uint64, sk *sketch.Sketch) {
 		k := [2]string{p, c}
 		if edges[k] == nil {
 			edges[k] = sketch.New()

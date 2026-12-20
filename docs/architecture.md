@@ -19,9 +19,10 @@ nex has two programs: **nex-agent**, which runs on every host, and
  ┌──────────────────── nex-server (one container) ──────────────┐
  │ ingest ─▶ normalize ─▶ resource dedupe ─▶ log fingerprints   │
  │      │                        └─▶ span → RED / edge totals   │
- │ single writer goroutine (batched transactions)               │
- │ SQLite (WAL), time-partitioned files in data_dir             │
- │ query layer (fans out across partitions, merges)             │
+ │ single writer goroutine (store.Writer, coalesced batches)    │
+ │ store.TelemetryStore interface ─▶ SQLite backend (WAL,       │
+ │   time-partitioned files in data_dir; meta.db control plane) │
+ │ query layer (engine, PromQL) reads via the interface only    │
  │ HTTP :8080: REST API, SSE live tail, embedded dashboard      │
  │ background: rollups, retention, health scores, incident      │
  │ detection → correlation → timeline → root-cause hints        │
@@ -60,7 +61,9 @@ internal/
   fingerprint/  log message templates and signatures
   webui/        embeds and serves the built dashboard (SPA fallback, CSP, caching)
   server/       server wiring, background jobs
-    store/      partitioned SQLite storage, batched writer
+    store/      telemetry storage interface (TelemetryStore), row types, Writer queue
+      sqlite/   the SQLite backend: partitioned files, schema, id caches, all telemetry SQL
+      storetest/ backend conformance suite
     ingest/     OTLP -> rows, per-minute RED / edge / metric aggregation
     query/      search syntax and the read-side engine
     api/        REST API, sessions, live tail
@@ -126,6 +129,18 @@ use it as their `HEALTHCHECK` because the distroless base has no shell or curl.
 <data_dir>/rollup1h/rollup1h-YYYYMM.db    1-hour rollups (built hourly from 1m)
 ```
 
+Everything above except the control-plane tables is the SQLite
+implementation of `store.TelemetryStore` (`internal/server/store`). Ingest,
+the aggregator, the query engine, the Prometheus API and the background jobs
+only use that interface, which is phrased in domain operations (write a
+batch, merge rollups, search logs, scan RED rows, drop expired data, ...)
+rather than SQL; `store/storetest` is the conformance suite any backend must
+pass. Control-plane state (users, tokens, incidents, alert rules,
+dashboards, saved searches, SLO and log-metric definitions, uptime checks)
+stays in `meta.db` behind its own repositories whatever the backend. See
+[Storage backends](storage-backends.md) for the interface and what a
+ClickHouse backend would need.
+
 Retention drops a whole file once its period is older than the configured
 retention. Rollup timestamps are unix seconds; raw points are unix
 milliseconds; logs and spans are unix nanoseconds.
@@ -149,7 +164,8 @@ milliseconds; logs and spans are unix nanoseconds.
    rollups the same way. Sampled-out spans (agent stubs, or head-sampled on
    the server) are aggregated here and then not stored, so RED stays exact.
 5. Rows go to the **writer**, the only goroutine that writes telemetry. It
-   coalesces batches for up to 200ms into one transaction per partition. If
+   coalesces batches for up to 200ms and hands each to the backend's
+   `Write` (SQLite: one transaction per partition). If
    its queue is full for 5s, the request gets `RESOURCE_EXHAUSTED` / 429 and
    the agent backs off with its data safe in the disk spool.
 6. Browser beacons (`POST /v1/rum`, [browser monitoring](browser.md)) are

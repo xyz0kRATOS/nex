@@ -1,4 +1,4 @@
-package store
+package sqlite
 
 import (
 	"context"
@@ -7,17 +7,9 @@ import (
 	"errors"
 	"slices"
 	"strconv"
-)
 
-// Resource is a deduplicated telemetry source (service instance, container, host).
-type Resource struct {
-	Service       string
-	Namespace     string
-	Host          string
-	ContainerID   string
-	ContainerName string
-	Attrs         map[string]string
-}
+	"github.com/xyz0kRATOS/nex/internal/server/store"
+)
 
 // FNV-1a, 64-bit (inlined: hash/fnv's interface and []byte conversions
 // allocate on every call, and this runs for every metric point).
@@ -83,26 +75,22 @@ func hashWith(name string, attrs map[string]string, extraKey string, extraVal []
 
 // ResourceID returns the id for r, creating the row on first sight. It
 // returns ErrCardinality when r is new and the resource cap is reached.
-func (s *Store) ResourceID(ctx context.Context, r Resource) (int64, error) {
+func (s *Store) ResourceID(ctx context.Context, r store.Resource) (int64, error) {
 	return s.resourceID(ctx, r, false)
 }
-
-// OverflowAttr marks the resource and metric series that absorb data past a
-// cardinality cap (the OpenTelemetry convention, Prometheus-style name).
-const OverflowAttr = "otel_metric_overflow"
 
 // OverflowResourceID returns the overflow resource for a service, used when
 // ResourceID hits the cap. Overflow resources have their own small budget;
 // past it everything shares one global overflow resource.
 func (s *Store) OverflowResourceID(ctx context.Context, service string) (int64, error) {
-	id, err := s.resourceID(ctx, Resource{Service: service, Attrs: map[string]string{"service.name": service, OverflowAttr: "true"}}, true)
-	if errors.Is(err, ErrCardinality) {
-		id, err = s.resourceID(ctx, Resource{Service: service, Attrs: map[string]string{OverflowAttr: "true"}}, true)
+	id, err := s.resourceID(ctx, store.Resource{Service: service, Attrs: map[string]string{"service.name": service, store.OverflowAttr: "true"}}, true)
+	if errors.Is(err, store.ErrCardinality) {
+		id, err = s.resourceID(ctx, store.Resource{Service: service, Attrs: map[string]string{store.OverflowAttr: "true"}}, true)
 	}
 	return id, err
 }
 
-func (s *Store) resourceID(ctx context.Context, r Resource, overflow bool) (int64, error) {
+func (s *Store) resourceID(ctx context.Context, r store.Resource, overflow bool) (int64, error) {
 	fp := HashAttrs("", r.Attrs)
 	now := nowNanos()
 	mode := modeNormal
@@ -122,28 +110,9 @@ func (s *Store) resourceID(ctx context.Context, r Resource, overflow bool) (int6
 	})
 }
 
-// Metric types stored in metric_series.type.
-const (
-	MetricGauge     = 1
-	MetricSum       = 2
-	MetricHistogram = 3
-)
-
-// Series identifies one metric time series.
-type Series struct {
-	Name        string
-	Type        int
-	Temporality int // OTLP AggregationTemporality (1 delta, 2 cumulative)
-	Monotonic   bool
-	Unit        string
-	ResourceID  int64
-	Service     string
-	Labels      map[string]string
-}
-
 // SeriesID returns the id for sr, creating the row on first sight. It
 // returns ErrCardinality when sr is new and a series cap is reached.
-func (s *Store) SeriesID(ctx context.Context, sr Series) (int64, error) {
+func (s *Store) SeriesID(ctx context.Context, sr store.Series) (int64, error) {
 	return s.seriesID(ctx, sr, modeNormal)
 }
 
@@ -151,12 +120,12 @@ func (s *Store) SeriesID(ctx context.Context, sr Series) (int64, error) {
 // (labels replaced by otel_metric_overflow="true"), used when SeriesID hits
 // a cap. Overflow series have their own budget; past it this returns
 // ErrCardinality and the point should be dropped.
-func (s *Store) OverflowSeriesID(ctx context.Context, sr Series) (int64, error) {
-	sr.Labels = map[string]string{OverflowAttr: "true"}
+func (s *Store) OverflowSeriesID(ctx context.Context, sr store.Series) (int64, error) {
+	sr.Labels = map[string]string{store.OverflowAttr: "true"}
 	return s.seriesID(ctx, sr, modeOverflow)
 }
 
-func (s *Store) seriesID(ctx context.Context, sr Series, mode cacheMode) (int64, error) {
+func (s *Store) seriesID(ctx context.Context, sr store.Series, mode cacheMode) (int64, error) {
 	var nb [20]byte
 	h := hashWith(sr.Name, sr.Labels, "\x00resource", strconv.AppendInt(nb[:0], sr.ResourceID, 10))
 	now := nowNanos()

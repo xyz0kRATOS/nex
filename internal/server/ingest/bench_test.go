@@ -15,6 +15,7 @@ import (
 	"github.com/xyz0kRATOS/nex/internal/otlpx"
 	"github.com/xyz0kRATOS/nex/internal/server/quota"
 	"github.com/xyz0kRATOS/nex/internal/server/store"
+	"github.com/xyz0kRATOS/nex/internal/server/store/sqlite"
 )
 
 // benchMetricsReq is 200 gauge points over 20 series (10 points each).
@@ -95,7 +96,7 @@ func BenchmarkConsumeTraces(b *testing.B) {
 
 // withLimits applies the default caps and a (non-binding) per-token quota,
 // as nex-server does, and returns a context carrying the token.
-func withLimits(s *store.Store, in *Ingester) context.Context {
+func withLimits(s *sqlite.Store, in *Ingester) context.Context {
 	s.SetLimits(store.Limits{MaxResources: 10_000, MaxSeries: 100_000, MaxSeriesPerMetric: 20_000, ActiveWindow: time.Hour})
 	in.Attrs = AttrLimits{MaxAttributes: 128, MaxValueBytes: 4096}
 	var r quota.Rates

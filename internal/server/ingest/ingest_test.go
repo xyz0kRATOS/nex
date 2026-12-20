@@ -18,6 +18,7 @@ import (
 
 	"github.com/xyz0kRATOS/nex/internal/otlpx"
 	"github.com/xyz0kRATOS/nex/internal/server/store"
+	"github.com/xyz0kRATOS/nex/internal/server/store/sqlite"
 	"github.com/xyz0kRATOS/nex/internal/sketch"
 )
 
@@ -25,9 +26,9 @@ func rsrc(service string) *resourcepb.Resource {
 	return &resourcepb.Resource{Attributes: []*commonpb.KeyValue{otlpx.Str("service.name", service), otlpx.Str("host.name", "h1")}}
 }
 
-func setup(t testing.TB) (*store.Store, *Ingester, *Aggregator, func()) {
+func setup(t testing.TB) (*sqlite.Store, *Ingester, *Aggregator, func()) {
 	t.Helper()
-	s, err := store.Open(context.Background(), t.TempDir())
+	s, err := sqlite.Open(context.Background(), t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -143,7 +144,7 @@ func TestIngestEndToEnd(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	q := func(p *store.Partitions, at time.Time, sql string, args []any, dest ...any) {
+	q := func(p *sqlite.Partitions, at time.Time, sql string, args []any, dest ...any) {
 		t.Helper()
 		h, err := p.Acquire(ctx, p.KeyFor(at), false)
 		if err != nil || h == nil {
@@ -283,7 +284,7 @@ func TestOutOfRangeTimestampsDropped(t *testing.T) {
 		t.Fatalf("stats = %+v, want one of each kept and 9 dropped", st)
 	}
 	stop()
-	for name, p := range map[string]*store.Partitions{"logs": s.Logs, "spans": s.Spans, "metrics": s.Metrics} {
+	for name, p := range map[string]*sqlite.Partitions{"logs": s.Logs, "spans": s.Spans, "metrics": s.Metrics} {
 		if keys := p.All(); len(keys) != 1 {
 			t.Errorf("%s partitions = %v, want only today's", name, keys)
 		}

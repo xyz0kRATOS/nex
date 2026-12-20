@@ -44,6 +44,7 @@ import (
 	"github.com/xyz0kRATOS/nex/internal/server/saved"
 	"github.com/xyz0kRATOS/nex/internal/server/slo"
 	"github.com/xyz0kRATOS/nex/internal/server/store"
+	"github.com/xyz0kRATOS/nex/internal/server/store/sqlite"
 	"github.com/xyz0kRATOS/nex/internal/server/uptime"
 	"github.com/xyz0kRATOS/nex/internal/version"
 	"github.com/xyz0kRATOS/nex/internal/webui"
@@ -73,34 +74,45 @@ func Run(ctx context.Context, l config.Loaded, log *slog.Logger) error {
 	if err := os.MkdirAll(cfg.DataDir, 0o750); err != nil {
 		return fmt.Errorf("create data dir: %w", err)
 	}
-	st, err := store.Open(ctx, cfg.DataDir)
+	// meta.db (SQLite) holds the control plane whatever the telemetry
+	// backend; the SQLite backend also keeps telemetry in data_dir
+	// (docs/storage-backends.md).
+	st, err := sqlite.Open(ctx, cfg.DataDir)
 	if err != nil {
 		return fmt.Errorf("open storage: %w", err)
 	}
 	defer st.Close()
+	meta := st.Meta
+	var tel store.TelemetryStore
+	switch cfg.Storage.Backend {
+	case config.StorageSQLite:
+		tel = st
+	default:
+		return fmt.Errorf("server.storage.backend %q is not implemented", cfg.Storage.Backend)
+	}
 
-	au := auth.New(st.Meta)
+	au := auth.New(meta)
 	if err := au.Bootstrap(ctx, cfg.Auth, log); err != nil {
 		return fmt.Errorf("bootstrap auth: %w", err)
 	}
 
 	hub := api.NewHub()
-	w := store.NewWriter(st, log.With("component", "writer"))
+	w := store.NewWriter(tel, log.With("component", "writer"))
 	w.OnCommit = hub.Publish
-	agg := ingest.NewAggregator(st)
-	in := ingest.New(st, w, agg)
+	agg := ingest.NewAggregator(tel)
+	in := ingest.New(tel, w, agg)
 	in.Window.Logs = cfg.Retention.Logs.Std()
 	in.Window.Spans = cfg.Retention.Traces.Std()
 	in.Window.Points = cfg.Retention.MetricsRaw.Std()
-	logMetrics := logmetric.NewRegistry(st.Meta, st, agg)
+	logMetrics := logmetric.NewRegistry(meta, tel, agg)
 	if err := logMetrics.Load(ctx); err != nil {
 		return fmt.Errorf("load log metrics: %w", err)
 	}
 	in.LogMetrics = logMetrics
-	limiter := applyLimits(cfg, st, in, log)
-	jb := &jobs{s: st, in: in, agg: agg, au: au, ret: cfg.Retention, log: log.With("component", "jobs")}
+	limiter := applyLimits(cfg, tel, in, log)
+	jb := &jobs{s: tel, in: in, agg: agg, au: au, ret: cfg.Retention, log: log.With("component", "jobs")}
 
-	engine := query.NewEngine(st)
+	engine := query.NewEngine(tel)
 	// Optional Claude features (docs/ai.md): off unless enabled with a key.
 	var summarizer incidents.Summarizer
 	var aiClient *ai.Client
@@ -115,7 +127,7 @@ func Run(ctx context.Context, l config.Loaded, log *slog.Logger) error {
 	if cfg.AI.AutoSummaries {
 		autoSummarizer = summarizer
 	}
-	incMgr := incidents.NewManager(st, engine, cfg.Incidents, autoSummarizer, log.With("component", "incidents"))
+	incMgr := incidents.NewManager(meta, tel, engine, cfg.Incidents, autoSummarizer, log.With("component", "incidents"))
 	var asker api.Asker
 	if aiClient != nil {
 		asker = ai.NewAsker(aiClient, ai.DataTools{
@@ -123,11 +135,11 @@ func Run(ctx context.Context, l config.Loaded, log *slog.Logger) error {
 			Retention: query.Retention{Raw: cfg.Retention.MetricsRaw.Std(), OneMinute: cfg.Retention.Metrics1m.Std()},
 		}, cfg.AI)
 	}
-	alertSvc := alerts.New(st.Meta, engine, alerts.Options{
+	alertSvc := alerts.New(meta, engine, alerts.Options{
 		Config: cfg.Alerts, PublicURL: cfg.HTTP.PublicURL, Log: log.With("component", "alerts"),
 		Retention: query.Retention{Raw: cfg.Retention.MetricsRaw.Std(), OneMinute: cfg.Retention.Metrics1m.Std()},
 	})
-	uptimeSvc := uptime.New(st.Meta, alertSvc, cfg.Alerts.UptimeHistory.Std(), log.With("component", "uptime"))
+	uptimeSvc := uptime.New(meta, alertSvc, cfg.Alerts.UptimeHistory.Std(), log.With("component", "uptime"))
 
 	var rumH *rum.Handler // browser monitoring, when enabled
 	started := time.Now()
@@ -143,9 +155,9 @@ func Run(ctx context.Context, l config.Loaded, log *slog.Logger) error {
 		}
 		out := map[string]any{
 			"version": version.Get(), "uptime_seconds": int64(time.Since(started).Seconds()),
-			"storage_bytes": st.Usage(), "writer": w.Stats(), "ingested": in.Stats(), "aggregator": agg.Stats(),
+			"storage_bytes": tel.Usage(), "writer": w.Stats(), "ingested": in.Stats(), "aggregator": agg.Stats(),
 			"live_tails": hub.Subscribers(), "notifications": alertSvc.Stats(),
-			"quotas": limiter.Stats(), "cardinality": st.Cardinality(10),
+			"quotas": limiter.Stats(), "cardinality": tel.Cardinality(10),
 			"process": map[string]any{"rss_bytes": rss, "heap_bytes": ms.HeapAlloc, "goroutines": runtime.NumGoroutine()},
 		}
 		if rumH != nil {
@@ -214,15 +226,15 @@ func Run(ctx context.Context, l config.Loaded, log *slog.Logger) error {
 	// --- HTTP: health, OTLP/HTTP, API
 	reg := health.New(2 * time.Second)
 	reg.Add("data_dir", health.DirWritable(cfg.DataDir))
-	reg.Add("storage", st.Ping)
+	reg.Add("storage", tel.Ping)
 	mux := http.NewServeMux()
 	reg.Register(mux)
 	otlpMux := http.NewServeMux()
 	otlprecv.RegisterHTTP(otlpMux, in, MaxOTLPBody)
 	mux.Handle("/v1/", ingestAuthHTTP(au, otlpMux))
 	apiSrv := &api.API{
-		Engine: engine, Auth: au, Store: st, Writer: w, Tail: hub, Incidents: incMgr.Repo(),
-		Saved: saved.New(st.Meta), SLOs: slo.New(st.Meta, engine), LogMetrics: logMetrics,
+		Engine: engine, Auth: au, Store: tel, Writer: w, Tail: hub, Incidents: incMgr.Repo(),
+		Saved: saved.New(meta), SLOs: slo.New(meta, engine), LogMetrics: logMetrics,
 		Alerts: alertSvc, Uptime: uptimeSvc,
 		Retention: cfg.Retention, SessionTTL: cfg.Auth.SessionTTL.Std(), Status: statusFn,
 		Log: log.With("component", "api"), TrustedProxies: proxies,
@@ -238,7 +250,7 @@ func Run(ctx context.Context, l config.Loaded, log *slog.Logger) error {
 	}
 	apiSrv.Register(mux)
 	if pc := cfg.Prometheus; pc.Enabled {
-		promapi.New(st, au, promapi.Retention{Raw: cfg.Retention.MetricsRaw.Std(), OneMinute: cfg.Retention.Metrics1m.Std()},
+		promapi.New(tel, au, promapi.Retention{Raw: cfg.Retention.MetricsRaw.Std(), OneMinute: cfg.Retention.Metrics1m.Std()},
 			promapi.Limits{Timeout: pc.Timeout.Std(), MaxSeries: pc.MaxSeries, MaxPoints: pc.MaxPoints, MaxSamples: pc.MaxSamples, MaxConcurrent: pc.MaxConcurrent},
 			log.With("component", "promapi")).Register(mux)
 	}

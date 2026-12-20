@@ -12,12 +12,12 @@ import (
 	"time"
 
 	"github.com/xyz0kRATOS/nex/internal/config"
-	"github.com/xyz0kRATOS/nex/internal/server/store"
+	"github.com/xyz0kRATOS/nex/internal/server/store/sqlite"
 )
 
 func newAuth(t *testing.T) *Auth {
 	t.Helper()
-	s, err := store.Open(context.Background(), t.TempDir())
+	s, err := sqlite.Open(context.Background(), t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}

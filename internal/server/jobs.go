@@ -15,7 +15,7 @@ import (
 
 // jobs runs periodic maintenance.
 type jobs struct {
-	s   *store.Store
+	s   store.TelemetryStore
 	in  *ingest.Ingester
 	agg *ingest.Aggregator
 	au  *auth.Auth
@@ -80,37 +80,34 @@ func (j *jobs) maintenance(ctx context.Context) {
 	}
 }
 
-// retention drops partitions past their retention and prunes metadata.
+// retention drops data past its retention and prunes metadata.
 func (j *jobs) retention(ctx context.Context, now time.Time) {
 	for _, p := range []struct {
 		name string
-		p    *store.Partitions
+		kind store.Kind
 		keep config.Duration
 	}{
-		{"logs", j.s.Logs, j.ret.Logs},
-		{"traces", j.s.Spans, j.ret.Traces},
-		{"metrics_raw", j.s.Metrics, j.ret.MetricsRaw},
-		{"metrics_1m", j.s.Roll1m, j.ret.Metrics1m},
-		{"metrics_1h", j.s.Roll1h, j.ret.Metrics1h},
+		{"logs", store.KindLogs, j.ret.Logs},
+		{"traces", store.KindSpans, j.ret.Traces},
+		{"metrics_raw", store.KindPoints, j.ret.MetricsRaw},
+		{"metrics_1m", store.KindRollup1m, j.ret.Metrics1m},
+		{"metrics_1h", store.KindRollup1h, j.ret.Metrics1h},
 	} {
-		dropped, err := p.p.Drop(now.Add(-p.keep.Std()))
+		dropped, err := j.s.DropExpired(ctx, p.kind, now.Add(-p.keep.Std()))
 		if err != nil {
 			j.log.Warn("retention", "kind", p.name, "err", err)
 		}
-		for _, k := range dropped {
-			j.log.Info("retention: dropped partition", "kind", p.name, "period", k.Start().Format("2006-01-02"))
+		for _, start := range dropped {
+			j.log.Info("retention: dropped partition", "kind", p.name, "period", start.Format("2006-01-02"))
 		}
 	}
 	logCut := now.Add(-j.ret.Logs.Std()).UnixNano()
 	evCut := now.Add(-max(j.ret.Logs.Std(), j.ret.Metrics1m.Std())).UnixNano()
-	for _, q := range []struct {
-		sql string
-		arg int64
-	}{
-		{"DELETE FROM log_fingerprints WHERE last_seen < ?", logCut},
-		{"DELETE FROM events WHERE ts < ?", evCut},
+	for _, prune := range []func() error{
+		func() error { return j.s.PruneFingerprints(ctx, logCut) },
+		func() error { return j.s.PruneEvents(ctx, evCut) },
 	} {
-		if _, err := j.s.Meta.ExecContext(ctx, q.sql, q.arg); err != nil {
+		if err := prune(); err != nil {
 			j.log.Warn("retention: prune metadata", "err", err)
 		}
 	}
@@ -129,8 +126,8 @@ func (j *jobs) rollupHours(ctx context.Context, now time.Time) error {
 	if v != "" {
 		n, _ := strconv.ParseInt(v, 10, 64)
 		upto = time.Unix(n, 0).UTC()
-	} else if all := j.s.Roll1m.All(); len(all) > 0 {
-		upto = all[0].Start()
+	} else if oldest, ok := j.s.Oldest(store.KindRollup1m); ok {
+		upto = oldest
 	} else {
 		return nil
 	}
@@ -149,138 +146,93 @@ func (j *jobs) rollupHours(ctx context.Context, now time.Time) error {
 
 func (j *jobs) rollupHour(ctx context.Context, h time.Time) error {
 	from, to := h.Unix(), h.Add(time.Hour).Unix()
-	src, err := j.s.Roll1m.Acquire(ctx, j.s.Roll1m.KeyFor(h), false)
-	if err != nil || src == nil {
-		return err // nothing recorded that day
-	}
-	defer src.Release()
 
 	type metricAgg struct {
 		min, max, sum, last float64
 		count               int64
 	}
 	metrics := map[int64]*metricAgg{}
-	rs, err := src.DB.QueryContext(ctx, `SELECT series_id, min, max, sum, count, last FROM metric_rollup WHERE ts >= ? AND ts < ? ORDER BY ts`, from, to)
+	err := j.s.ScanMetricRollups(ctx, store.MetricRollupQuery{Resolution: store.Res1m, AllSeries: true, From: from, To: to, Ordered: true},
+		func(r store.MetricRollupRow) error {
+			a := metrics[r.SeriesID]
+			if a == nil {
+				metrics[r.SeriesID] = &metricAgg{r.Min, r.Max, r.Sum, r.Last, r.Count}
+				return nil
+			}
+			a.min, a.max, a.sum, a.count, a.last = min(a.min, r.Min), max(a.max, r.Max), a.sum+r.Sum, a.count+r.Count, r.Last
+			return nil
+		})
 	if err != nil {
 		return err
 	}
-	for rs.Next() {
-		var id, n int64
-		var mn, mx, sm, last float64
-		if err := rs.Scan(&id, &mn, &mx, &sm, &n, &last); err != nil {
-			rs.Close()
-			return err
-		}
-		a := metrics[id]
-		if a == nil {
-			metrics[id] = &metricAgg{mn, mx, sm, last, n}
-			continue
-		}
-		a.min, a.max, a.sum, a.count, a.last = min(a.min, mn), max(a.max, mx), a.sum+sm, a.count+n, last
-	}
-	rs.Close()
 
 	type redAgg struct {
 		calls, errs uint64
 		dur         float64
 		sk          *sketch.Sketch
 	}
-	collect := func(table, a, b string) (map[[2]string]*redAgg, error) {
+	collect := func(table store.REDTable) (map[[2]string]*redAgg, error) {
 		out := map[[2]string]*redAgg{}
-		rows, err := src.DB.QueryContext(ctx, "SELECT "+a+", "+b+", calls, errors, dur_sum, sketch FROM "+table+" WHERE ts >= ? AND ts < ?", from, to)
-		if err != nil {
-			return nil, err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var x, y string
-			var calls, errs uint64
-			var dur float64
-			var blob []byte
-			if err := rows.Scan(&x, &y, &calls, &errs, &dur, &blob); err != nil {
-				return nil, err
-			}
-			k := [2]string{x, y}
+		err := j.s.ScanRED(ctx, store.REDQuery{Table: table, Resolution: store.Res1m, From: from, To: to, WithSketch: true}, func(row store.REDRow) error {
+			k := [2]string{row.A, row.B}
 			r := out[k]
 			if r == nil {
 				r = &redAgg{sk: sketch.New()}
 				out[k] = r
 			}
-			r.calls += calls
-			r.errs += errs
-			r.dur += dur
-			r.sk.Merge(sketch.Decode(blob))
-		}
-		return out, rows.Err()
+			r.calls += row.Calls
+			r.errs += row.Errors
+			r.dur += row.DurSum
+			r.sk.Merge(sketch.Decode(row.Sketch))
+			return nil
+		})
+		return out, err
 	}
-	red, err := collect("service_red", "service", "operation")
+	red, err := collect(store.REDServices)
 	if err != nil {
 		return err
 	}
-	edges, err := collect("service_edges", "parent", "child")
+	edges, err := collect(store.REDEdges)
 	if err != nil {
 		return err
+	}
+	type errKey struct {
+		svc string
+		fp  int64
 	}
 	type errAgg struct {
 		sev   int32
 		count int64
 	}
-	errCounts := map[[2]string]*errAgg{}
-	erows, err := src.DB.QueryContext(ctx, `SELECT service, fp, max(sev), sum(count) FROM error_counts WHERE ts >= ? AND ts < ? GROUP BY service, fp`, from, to)
+	errCounts := map[errKey]*errAgg{}
+	err = j.s.ErrorCounts(ctx, store.ErrorCountQuery{Resolution: store.Res1m, From: from, To: to, Totals: true}, func(r store.ErrorCountRow) error {
+		k := errKey{r.Service, r.FP}
+		if a := errCounts[k]; a != nil { // one row per key unless the hour spans partitions
+			a.sev, a.count = max(a.sev, r.Sev), a.count+r.Count
+			return nil
+		}
+		errCounts[k] = &errAgg{r.Sev, r.Count}
+		return nil
+	})
 	if err != nil {
 		return err
 	}
-	for erows.Next() {
-		var svc, fp string
-		var a errAgg
-		if err := erows.Scan(&svc, &fp, &a.sev, &a.count); err != nil {
-			erows.Close()
-			return err
-		}
-		errCounts[[2]string{svc, fp}] = &a
-	}
-	erows.Close()
 	if len(metrics)+len(red)+len(edges)+len(errCounts) == 0 {
 		return nil
 	}
 
-	dst, err := j.s.Roll1h.Acquire(ctx, j.s.Roll1h.KeyFor(h), true)
-	if err != nil {
-		return err
-	}
-	defer dst.Release()
-	tx, err := dst.DB.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	fail := func(err error) error { _ = tx.Rollback(); return err }
+	out := &store.Rollups{}
 	for id, a := range metrics {
-		if _, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO metric_rollup (series_id, ts, min, max, sum, count, last) VALUES (?,?,?,?,?,?,?)`,
-			id, from, a.min, a.max, a.sum, a.count, a.last); err != nil {
-			return fail(err)
-		}
+		out.Metrics = append(out.Metrics, store.MetricCell{TS: from, SeriesID: id, Min: a.min, Max: a.max, Sum: a.sum, Count: a.count, Last: a.last})
 	}
-	write := func(table, a, b string, m map[[2]string]*redAgg) error {
-		for k, r := range m {
-			enc, _ := r.sk.MarshalBinary()
-			if _, err := tx.ExecContext(ctx, "INSERT OR REPLACE INTO "+table+" (ts, "+a+", "+b+", calls, errors, dur_sum, sketch) VALUES (?,?,?,?,?,?,?)",
-				from, k[0], k[1], r.calls, r.errs, r.dur, enc); err != nil {
-				return err
-			}
-		}
-		return nil
+	for k, r := range red {
+		out.RED = append(out.RED, store.REDCell{TS: from, A: k[0], B: k[1], Calls: r.calls, Errors: r.errs, DurSum: r.dur, Sketch: r.sk})
 	}
-	if err := write("service_red", "service", "operation", red); err != nil {
-		return fail(err)
-	}
-	if err := write("service_edges", "parent", "child", edges); err != nil {
-		return fail(err)
+	for k, r := range edges {
+		out.Edges = append(out.Edges, store.REDCell{TS: from, A: k[0], B: k[1], Calls: r.calls, Errors: r.errs, DurSum: r.dur, Sketch: r.sk})
 	}
 	for k, a := range errCounts {
-		if _, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO error_counts (ts, service, fp, sev, count) VALUES (?,?,?,?,?)`,
-			from, k[0], k[1], a.sev, a.count); err != nil {
-			return fail(err)
-		}
+		out.Errors = append(out.Errors, store.ErrorCell{TS: from, Service: k.svc, FP: k.fp, Sev: a.sev, Count: a.count})
 	}
-	return tx.Commit()
+	return j.s.PutRollups(ctx, store.Res1h, out)
 }

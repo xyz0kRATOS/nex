@@ -2,8 +2,6 @@ package ingest
 
 import (
 	"context"
-	"database/sql"
-	"errors"
 	"math"
 	"sync"
 	"sync/atomic"
@@ -14,7 +12,7 @@ import (
 )
 
 // Aggregator keeps per-minute totals in memory and flushes them to the
-// 1-minute rollup partitions:
+// 1-minute rollups (store.TelemetryWriter.MergeRollups):
 //
 //   - service_red: requests, errors and a latency sketch per service and
 //     operation, from SERVER/CONSUMER (and root) spans.
@@ -31,7 +29,7 @@ import (
 // any existing row, so late data (e.g. an agent replaying its spool) is
 // added rather than overwriting.
 type Aggregator struct {
-	s *store.Store
+	s store.TelemetryWriter
 
 	mu      sync.Mutex
 	red     map[redKey]*cell
@@ -114,7 +112,7 @@ type serverSpan struct {
 }
 
 // NewAggregator returns an empty aggregator.
-func NewAggregator(s *store.Store) *Aggregator {
+func NewAggregator(s store.TelemetryWriter) *Aggregator {
 	return &Aggregator{
 		s: s, red: map[redKey]*cell{}, edges: map[edgeKey]*cell{}, metrics: map[metricKey]*mcell{}, errs: map[errKey]*ecell{},
 		clients: map[string]clientSpan{}, servers: map[string]serverSpan{},
@@ -260,71 +258,28 @@ func (a *Aggregator) Flush(ctx context.Context, final bool) error {
 	a.red, a.edges, a.metrics, a.errs = map[redKey]*cell{}, map[edgeKey]*cell{}, map[metricKey]*mcell{}, map[errKey]*ecell{}
 	a.mu.Unlock()
 
-	type work struct {
-		red     map[redKey]*cell
-		edges   map[edgeKey]*cell
-		metrics map[metricKey]*mcell
-		errs    map[errKey]*ecell
-	}
-	byPart := map[store.Key]*work{}
-	get := func(minute int64) *work {
-		k := a.s.Roll1m.KeyFor(time.Unix(minute, 0))
-		w := byPart[k]
-		if w == nil {
-			w = &work{red: map[redKey]*cell{}, edges: map[edgeKey]*cell{}, metrics: map[metricKey]*mcell{}, errs: map[errKey]*ecell{}}
-			byPart[k] = w
-		}
-		return w
+	r := &store.Rollups{
+		RED:     make([]store.REDCell, 0, len(red)),
+		Edges:   make([]store.REDCell, 0, len(edges)),
+		Metrics: make([]store.MetricCell, 0, len(metrics)),
+		Errors:  make([]store.ErrorCell, 0, len(errCounts)),
 	}
 	for k, c := range red {
-		get(k.minute).red[k] = c
+		r.RED = append(r.RED, store.REDCell{TS: k.minute, A: k.service, B: k.operation, Calls: c.calls, Errors: c.errors, DurSum: c.durSum, Sketch: c.sk})
 	}
 	for k, c := range edges {
-		get(k.minute).edges[k] = c
+		r.Edges = append(r.Edges, store.REDCell{TS: k.minute, A: k.parent, B: k.child, Calls: c.calls, Errors: c.errors, DurSum: c.durSum, Sketch: c.sk})
 	}
 	for k, c := range metrics {
-		get(k.minute).metrics[k] = c
+		r.Metrics = append(r.Metrics, store.MetricCell{TS: k.minute, SeriesID: k.series, Min: c.min, Max: c.max, Sum: c.sum, Count: c.count, Last: c.last})
 	}
 	for k, c := range errCounts {
-		get(k.minute).errs[k] = c
+		r.Errors = append(r.Errors, store.ErrorCell{TS: k.minute, Service: k.service, FP: k.fp, Sev: c.sev, Count: c.count})
 	}
-
-	var errs []error
-	for k, w := range byPart {
-		h, err := a.s.Roll1m.Acquire(ctx, k, true)
-		if err != nil {
-			errs = append(errs, err)
-			continue
-		}
-		err = withTx(ctx, h.DB, func(tx *sql.Tx) error {
-			for rk, c := range w.red {
-				if err := mergeRED(ctx, tx, "service_red", rk.minute, rk.service, rk.operation, c); err != nil {
-					return err
-				}
-			}
-			for ek, c := range w.edges {
-				if err := mergeRED(ctx, tx, "service_edges", ek.minute, ek.parent, ek.child, c); err != nil {
-					return err
-				}
-			}
-			for mk, c := range w.metrics {
-				if err := mergeMetric(ctx, tx, mk.minute, mk.series, c); err != nil {
-					return err
-				}
-			}
-			for ek, c := range w.errs {
-				if _, err := tx.ExecContext(ctx, `INSERT INTO error_counts (ts, service, fp, sev, count) VALUES (?,?,?,?,?)
-					ON CONFLICT(service, fp, ts) DO UPDATE SET count = count + excluded.count, sev = max(sev, excluded.sev)`,
-					ek.minute, ek.service, ek.fp, c.sev, c.count); err != nil {
-					return err
-				}
-			}
-			return nil
-		})
-		h.Release()
-		errs = append(errs, err)
+	if r.Len() == 0 {
+		return nil
 	}
-	return errors.Join(errs...)
+	return a.s.MergeRollups(ctx, r)
 }
 
 // AggregatorStats reports in-memory state sizes.
@@ -339,53 +294,4 @@ func (a *Aggregator) Stats() AggregatorStats {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return AggregatorStats{len(a.clients), len(a.servers), a.droppedPending.Load()}
-}
-
-func withTx(ctx context.Context, db *sql.DB, fn func(*sql.Tx) error) error {
-	tx, err := db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	if err := fn(tx); err != nil {
-		_ = tx.Rollback()
-		return err
-	}
-	return tx.Commit()
-}
-
-// mergeRED adds c into the row for (a, b, minute) of service_red
-// (service, operation) or service_edges (parent, child).
-func mergeRED(ctx context.Context, tx *sql.Tx, table string, minute int64, a, b string, c *cell) error {
-	colA, colB := "service", "operation"
-	if table == "service_edges" {
-		colA, colB = "parent", "child"
-	}
-	var calls, errs uint64
-	var durSum float64
-	var blob []byte
-	err := tx.QueryRowContext(ctx, "SELECT calls, errors, dur_sum, sketch FROM "+table+" WHERE "+colA+" = ? AND "+colB+" = ? AND ts = ?", a, b, minute).
-		Scan(&calls, &errs, &durSum, &blob)
-	sk := c.sk
-	switch {
-	case errors.Is(err, sql.ErrNoRows):
-	case err != nil:
-		return err
-	default:
-		prev := sketch.Decode(blob)
-		prev.Merge(sk)
-		sk = prev
-		c = &cell{calls: c.calls + calls, errors: c.errors + errs, durSum: c.durSum + durSum, sk: sk}
-	}
-	enc, _ := sk.MarshalBinary()
-	_, err = tx.ExecContext(ctx, "INSERT OR REPLACE INTO "+table+" (ts, "+colA+", "+colB+", calls, errors, dur_sum, sketch) VALUES (?,?,?,?,?,?,?)",
-		minute, a, b, c.calls, c.errors, c.durSum, enc)
-	return err
-}
-
-func mergeMetric(ctx context.Context, tx *sql.Tx, minute, series int64, c *mcell) error {
-	_, err := tx.ExecContext(ctx, `INSERT INTO metric_rollup (series_id, ts, min, max, sum, count, last) VALUES (?,?,?,?,?,?,?)
-		ON CONFLICT(series_id, ts) DO UPDATE SET min = min(min, excluded.min), max = max(max, excluded.max),
-		sum = sum + excluded.sum, count = count + excluded.count, last = excluded.last`,
-		series, minute, c.min, c.max, c.sum, c.count, c.last)
-	return err
 }

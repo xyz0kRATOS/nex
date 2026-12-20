@@ -11,12 +11,13 @@ import (
 	"github.com/xyz0kRATOS/nex/internal/server/auth"
 	"github.com/xyz0kRATOS/nex/internal/server/ingest"
 	"github.com/xyz0kRATOS/nex/internal/server/store"
+	"github.com/xyz0kRATOS/nex/internal/server/store/sqlite"
 	"github.com/xyz0kRATOS/nex/internal/sketch"
 )
 
 func TestHourlyRollupAndRetention(t *testing.T) {
 	ctx := context.Background()
-	s, err := store.Open(ctx, t.TempDir())
+	s, err := sqlite.Open(ctx, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}

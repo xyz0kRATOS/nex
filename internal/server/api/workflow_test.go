@@ -17,7 +17,7 @@ import (
 	"github.com/xyz0kRATOS/nex/internal/server/auth"
 	"github.com/xyz0kRATOS/nex/internal/server/incidents"
 	"github.com/xyz0kRATOS/nex/internal/server/query"
-	"github.com/xyz0kRATOS/nex/internal/server/store"
+	"github.com/xyz0kRATOS/nex/internal/server/store/sqlite"
 )
 
 type fakeAsker struct{ calls int }
@@ -46,7 +46,7 @@ type testEnv struct {
 func newTestEnv(t *testing.T, withAI bool) *testEnv {
 	t.Helper()
 	ctx := context.Background()
-	st, err := store.Open(ctx, t.TempDir())
+	st, err := sqlite.Open(ctx, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -69,7 +69,7 @@ func newTestEnv(t *testing.T, withAI bool) *testEnv {
 		t.Fatal(err)
 	}
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	mgr := incidents.NewManager(st, query.NewEngine(st), config.Default().Server.Incidents, nil, log)
+	mgr := incidents.NewManager(st.Meta, st, query.NewEngine(st), config.Default().Server.Incidents, nil, log)
 	now := time.Now().UTC().Truncate(time.Second)
 	inc := &incidents.Incident{
 		Status: incidents.StatusOpen, Severity: "warning", Title: "pay broke",

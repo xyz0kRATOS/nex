@@ -2,7 +2,6 @@ package query
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -42,28 +41,15 @@ var metricTypes = map[int]string{store.MetricGauge: "gauge", store.MetricSum: "s
 
 // MetricNames lists metrics, optionally for one service.
 func (e *Engine) MetricNames(ctx context.Context, service string) ([]MetricName, error) {
-	where, args := "", []any{}
-	if service != "" {
-		where, args = "WHERE service = ?", append(args, service)
-	}
-	rs, err := e.s.Meta.QueryContext(ctx, "SELECT name, type, unit, group_concat(DISTINCT service) FROM metric_series "+where+" GROUP BY name, type, unit ORDER BY name", args...)
+	fams, err := e.s.MetricNames(ctx, service)
 	if err != nil {
 		return nil, err
 	}
-	defer rs.Close()
-	out := []MetricName{}
-	for rs.Next() {
-		var m MetricName
-		var typ int
-		var svcs sql.NullString
-		if err := rs.Scan(&m.Name, &typ, &m.Unit, &svcs); err != nil {
-			return nil, err
-		}
-		m.Type = metricTypes[typ]
-		m.Services = strings.Split(svcs.String, ",")
-		out = append(out, m)
+	out := make([]MetricName, 0, len(fams))
+	for _, f := range fams {
+		out = append(out, MetricName{Name: f.Name, Type: metricTypes[f.Type], Unit: f.Unit, Services: f.Services})
 	}
-	return out, rs.Err()
+	return out, nil
 }
 
 // MetricQuery selects and aggregates one metric.
@@ -148,7 +134,7 @@ func (e *Engine) Metric(ctx context.Context, q MetricQuery, ret Retention) (Metr
 	}
 	res.Unit = series[0].unit
 	byID := map[int64]*seriesInfo{}
-	ids := make([]any, 0, len(series))
+	ids := make([]int64, 0, len(series))
 	for i := range series {
 		byID[series[i].id] = &series[i]
 		ids = append(ids, series[i].id)
@@ -162,48 +148,24 @@ func (e *Engine) Metric(ctx context.Context, q MetricQuery, ret Retention) (Metr
 		count               float64
 	}
 	samples := map[int64][]sample{}
-	var parts *store.Partitions
-	var sqlText string
-	fromV, toV := q.From.UnixMilli(), q.To.UnixMilli()
 	switch res.Resolution {
 	case "raw":
-		parts = e.s.Metrics
-		sqlText = `SELECT series_id, ts, value, value, value, value, 1 FROM points WHERE series_id IN (%s) AND ts >= ? AND ts < ? ORDER BY ts`
-	case "1m":
-		parts = e.s.Roll1m
-		fromV, toV = q.From.Unix(), q.To.Unix()
-		sqlText = `SELECT series_id, ts, min, max, sum, last, count FROM metric_rollup WHERE series_id IN (%s) AND ts >= ? AND ts < ? ORDER BY ts`
-	default:
-		parts = e.s.Roll1h
-		fromV, toV = q.From.Unix(), q.To.Unix()
-		sqlText = `SELECT series_id, ts, min, max, sum, last, count FROM metric_rollup WHERE series_id IN (%s) AND ts >= ? AND ts < ? ORDER BY ts`
-	}
-	stmt := fmt.Sprintf(sqlText, placeholders(len(ids)))
-	for _, k := range parts.Keys(q.From, q.To) {
-		err := withPartition(ctx, parts, k, func(db *sql.DB) error {
-			rs, err := db.QueryContext(ctx, stmt, append(append([]any{}, ids...), fromV, toV)...)
-			if err != nil {
-				return err
-			}
-			defer rs.Close()
-			for rs.Next() {
-				var id int64
-				var ts float64
-				var s sample
-				if err := rs.Scan(&id, &ts, &s.min, &s.max, &s.sum, &s.last, &s.count); err != nil {
-					return err
-				}
-				if res.Resolution == "raw" {
-					ts /= 1000
-				}
-				s.ts = ts
-				samples[id] = append(samples[id], s)
-			}
-			return rs.Err()
+		err = e.s.ScanPoints(ctx, store.PointQuery{SeriesIDs: ids, From: q.From.UnixMilli(), To: q.To.UnixMilli(), Ordered: true}, func(p store.PointRow) error {
+			samples[p.SeriesID] = append(samples[p.SeriesID], sample{ts: float64(p.TS) / 1000, min: p.Value, max: p.Value, sum: p.Value, last: p.Value, count: 1})
+			return nil
 		})
-		if err != nil {
-			return res, err
+	default:
+		rq := store.MetricRollupQuery{Resolution: store.Res1m, SeriesIDs: ids, From: q.From.Unix(), To: q.To.Unix(), Ordered: true}
+		if res.Resolution == "1h" {
+			rq.Resolution = store.Res1h
 		}
+		err = e.s.ScanMetricRollups(ctx, rq, func(r store.MetricRollupRow) error {
+			samples[r.SeriesID] = append(samples[r.SeriesID], sample{ts: float64(r.TS), min: r.Min, max: r.Max, sum: r.Sum, last: r.Last, count: float64(r.Count)})
+			return nil
+		})
+	}
+	if err != nil {
+		return res, err
 	}
 
 	agg := strings.ToLower(q.Agg)
@@ -364,35 +326,24 @@ func combine(agg string, vals []float64) float64 {
 // selectSeries finds series matching name, service and label filters. The
 // returned labels include service/host/container for grouping and display.
 func (e *Engine) selectSeries(ctx context.Context, q MetricQuery) ([]seriesInfo, bool, error) {
-	where, args := "name = ?", []any{q.Name}
-	if q.Service != "" {
-		where += " AND service = ?"
-		args = append(args, q.Service)
-	}
-	rs, err := e.s.Meta.QueryContext(ctx, "SELECT id, labels, unit, temporality, monotonic, resource_id, service FROM metric_series WHERE "+where, args...)
+	found, err := e.s.FindSeries(ctx, store.SeriesFilter{Names: []string{q.Name}, Service: q.Service})
 	if err != nil {
 		return nil, false, err
 	}
+	// By service, then id: which series are kept past MaxSeries.
+	sort.SliceStable(found, func(i, j int) bool { return found[i].Service < found[j].Service })
 	type row struct {
 		info seriesInfo
 		rid  int64
 		svc  string
 	}
-	var rows []row
-	for rs.Next() {
-		var r row
-		var labels string
-		if err := rs.Scan(&r.info.id, &labels, &r.info.unit, &r.info.temporality, &r.info.monotonic, &r.rid, &r.svc); err != nil {
-			rs.Close()
-			return nil, false, err
-		}
-		_ = json.Unmarshal([]byte(labels), &r.info.labels)
-		if r.info.labels == nil {
-			r.info.labels = map[string]string{}
-		}
-		rows = append(rows, r)
+	rows := make([]row, 0, len(found))
+	for _, f := range found {
+		rows = append(rows, row{
+			info: seriesInfo{id: f.ID, labels: f.Labels, unit: f.Unit, temporality: f.Temporality, monotonic: f.Monotonic},
+			rid:  f.ResourceID, svc: f.Service,
+		})
 	}
-	rs.Close()
 	rids := make([]int64, len(rows))
 	for i, r := range rows {
 		rids[i] = r.rid
@@ -463,61 +414,34 @@ func (a *redAcc) point(t time.Time, secs float64) REDPoint {
 	return p
 }
 
+// redFilter is an optional equality condition on each RED/edge key.
+type redFilter struct{ a, b *string }
+
 // redRows scans service_red/service_edges rows in [from, to) from the
 // resolution appropriate for step, calling fn for each.
-func (e *Engine) redRows(ctx context.Context, table, where string, args []any, from, to time.Time, step time.Duration,
+func (e *Engine) redRows(ctx context.Context, table store.REDTable, f redFilter, from, to time.Time, step time.Duration,
 	fn func(ts int64, a, b string, calls, errs uint64, sk *sketch.Sketch),
 ) error {
-	parts := e.s.Roll1m
+	q := store.REDQuery{Table: table, Resolution: store.Res1m, From: from.Unix(), To: to.Unix(), A: f.a, B: f.b, WithSketch: true}
 	if step >= time.Hour {
-		parts = e.s.Roll1h
+		q.Resolution = store.Res1h
 	}
-	colA, colB := "service", "operation"
-	if table == "service_edges" {
-		colA, colB = "parent", "child"
-	}
-	q := "SELECT ts, " + colA + ", " + colB + ", calls, errors, sketch FROM " + table + " WHERE ts >= ? AND ts < ?"
-	if where != "" {
-		q += " AND " + where
-	}
-	all := append([]any{from.Unix(), to.Unix()}, args...)
-	for _, k := range parts.Keys(from, to) {
-		err := withPartition(ctx, parts, k, func(db *sql.DB) error {
-			rs, err := db.QueryContext(ctx, q, all...)
-			if err != nil {
-				return err
-			}
-			defer rs.Close()
-			for rs.Next() {
-				var ts int64
-				var a, b string
-				var calls, errs uint64
-				var blob []byte
-				if err := rs.Scan(&ts, &a, &b, &calls, &errs, &blob); err != nil {
-					return err
-				}
-				fn(ts, a, b, calls, errs, sketch.Decode(blob))
-			}
-			return rs.Err()
-		})
-		if err != nil {
-			return err
-		}
-	}
-	return nil
+	return e.s.ScanRED(ctx, q, func(r store.REDRow) error {
+		fn(r.TS, r.A, r.B, r.Calls, r.Errors, sketch.Decode(r.Sketch))
+		return nil
+	})
 }
 
 // RED returns request rate, error rate and latency over time for a service
 // (optionally one operation).
 func (e *Engine) RED(ctx context.Context, service, operation string, from, to time.Time, step time.Duration) ([]REDPoint, error) {
 	step = normalizeStep(from, to, step)
-	where, args := "service = ?", []any{service}
+	where := redFilter{a: &service}
 	if operation != "" {
-		where += " AND operation = ?"
-		args = append(args, operation)
+		where.b = &operation
 	}
 	buckets := map[int64]*redAcc{}
-	err := e.redRows(ctx, "service_red", where, args, from, to, step, func(ts int64, _, _ string, calls, errs uint64, sk *sketch.Sketch) {
+	err := e.redRows(ctx, store.REDServices, where, from, to, step, func(ts int64, _, _ string, calls, errs uint64, sk *sketch.Sketch) {
 		k := ts / int64(step.Seconds()) * int64(step.Seconds())
 		a := buckets[k]
 		if a == nil {
@@ -580,7 +504,7 @@ func (e *Engine) Services(ctx context.Context, from, to time.Time) ([]ServiceSum
 
 	accs := map[string]*redAcc{}
 	ops := map[string]map[string]bool{}
-	err := e.redRows(ctx, "service_red", "", nil, from, to, time.Minute, func(_ int64, svc, op string, calls, errs uint64, sk *sketch.Sketch) {
+	err := e.redRows(ctx, store.REDServices, redFilter{}, from, to, time.Minute, func(_ int64, svc, op string, calls, errs uint64, sk *sketch.Sketch) {
 		a := accs[svc]
 		if a == nil {
 			a = &redAcc{sk: sketch.New()}
@@ -629,7 +553,7 @@ type Edge struct {
 func (e *Engine) Edges(ctx context.Context, from, to time.Time) ([]Edge, error) {
 	type key struct{ p, c string }
 	accs := map[key]*redAcc{}
-	err := e.redRows(ctx, "service_edges", "", nil, from, to, time.Minute, func(_ int64, p, c string, calls, errs uint64, sk *sketch.Sketch) {
+	err := e.redRows(ctx, store.REDEdges, redFilter{}, from, to, time.Minute, func(_ int64, p, c string, calls, errs uint64, sk *sketch.Sketch) {
 		k := key{p, c}
 		a := accs[k]
 		if a == nil {
@@ -675,53 +599,33 @@ func (e *Engine) TopErrors(ctx context.Context, from, to time.Time, service stri
 	if limit <= 0 || limit > 200 {
 		limit = 20
 	}
-	parts := e.s.Roll1m
+	res := store.Res1m
 	if to.Sub(from) > 48*time.Hour {
-		parts = e.s.Roll1h
+		res = store.Res1h
 	}
 	type key struct {
 		fp  int64
 		svc string
 	}
 	counts := map[key]*ErrorGroup{}
-	where, args := "ts >= ? AND ts < ?", []any{from.Unix(), to.Unix()}
-	if service != "" {
-		where += " AND service = ?"
-		args = append(args, service)
-	}
-	for _, k := range parts.Keys(from, to) {
-		err := withPartition(ctx, parts, k, func(db *sql.DB) error {
-			rs, err := db.QueryContext(ctx, "SELECT fp, service, max(sev), sum(count), min(ts), max(ts) FROM error_counts WHERE "+where+" GROUP BY fp, service", args...)
-			if err != nil {
-				return err
-			}
-			defer rs.Close()
-			for rs.Next() {
-				var fp, n, first, last int64
-				var svc string
-				var sev int32
-				if err := rs.Scan(&fp, &svc, &sev, &n, &first, &last); err != nil {
-					return err
-				}
-				g := counts[key{fp, svc}]
-				if g == nil {
-					g = &ErrorGroup{Fingerprint: strconv.FormatInt(fp, 10), Service: svc, FirstSeen: time.Unix(first, 0).UTC()}
-					counts[key{fp, svc}] = g
-				}
-				g.Count += n
-				g.Severity = max(g.Severity, sev)
-				if t := time.Unix(first, 0).UTC(); t.Before(g.FirstSeen) {
-					g.FirstSeen = t
-				}
-				if t := time.Unix(last, 0).UTC(); t.After(g.LastSeen) {
-					g.LastSeen = t
-				}
-			}
-			return rs.Err()
-		})
-		if err != nil {
-			return nil, err
+	err := e.s.ErrorCounts(ctx, store.ErrorCountQuery{Resolution: res, From: from.Unix(), To: to.Unix(), Service: service, Totals: true}, func(r store.ErrorCountRow) error {
+		g := counts[key{r.FP, r.Service}]
+		if g == nil {
+			g = &ErrorGroup{Fingerprint: strconv.FormatInt(r.FP, 10), Service: r.Service, FirstSeen: time.Unix(r.TS, 0).UTC()}
+			counts[key{r.FP, r.Service}] = g
 		}
+		g.Count += r.Count
+		g.Severity = max(g.Severity, r.Sev)
+		if t := time.Unix(r.TS, 0).UTC(); t.Before(g.FirstSeen) {
+			g.FirstSeen = t
+		}
+		if t := time.Unix(r.LastTS, 0).UTC(); t.After(g.LastSeen) {
+			g.LastSeen = t
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
 	out := make([]ErrorGroup, 0, len(counts))
 	for _, g := range counts {
@@ -735,7 +639,8 @@ func (e *Engine) TopErrors(ctx context.Context, from, to time.Time, service stri
 	})
 	out = out[:min(len(out), limit)]
 	for i := range out {
-		_ = e.s.Meta.QueryRowContext(ctx, "SELECT template FROM log_fingerprints WHERE fp = ? AND service = ?", out[i].Fingerprint, out[i].Service).Scan(&out[i].Template)
+		fp, _ := strconv.ParseInt(out[i].Fingerprint, 10, 64)
+		out[i].Template, _ = e.s.FingerprintTemplate(ctx, fp, out[i].Service)
 	}
 	return out, nil
 }

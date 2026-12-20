@@ -41,7 +41,7 @@ const UnknownService = "unknown_service"
 
 // Ingester implements otlprecv.Sink on top of the store.
 type Ingester struct {
-	s   *store.Store
+	s   store.TelemetryStore
 	w   *store.Writer
 	agg *Aggregator
 
@@ -132,7 +132,7 @@ type fpStat struct {
 }
 
 // New returns an Ingester.
-func New(s *store.Store, w *store.Writer, agg *Aggregator) *Ingester {
+func New(s store.TelemetryStore, w *store.Writer, agg *Aggregator) *Ingester {
 	return &Ingester{
 		s: s, w: w, agg: agg, SubmitTimeout: 5 * time.Second, Window: Window{Future: time.Hour},
 		fps: map[fpKey]*fpStat{}, warned: map[string]time.Time{},
@@ -286,7 +286,7 @@ func (in *Ingester) countFingerprint(k fpKey, tmpl string, sev int32, ts int64) 
 	st.sev = max(st.sev, sev)
 }
 
-// FlushFingerprints merges fingerprint counts into meta.db.
+// FlushFingerprints merges fingerprint counts into storage.
 func (in *Ingester) FlushFingerprints(ctx context.Context) error {
 	in.fpMu.Lock()
 	pending := in.fps
@@ -295,22 +295,11 @@ func (in *Ingester) FlushFingerprints(ctx context.Context) error {
 	if len(pending) == 0 {
 		return nil
 	}
-	tx, err := in.s.Meta.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
+	rows := make([]store.FingerprintRow, 0, len(pending))
 	for k, st := range pending {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO log_fingerprints (fp, service, template, sev, first_seen, last_seen, count)
-			VALUES (?,?,?,?,?,?,?)
-			ON CONFLICT(fp, service) DO UPDATE SET sev = max(sev, excluded.sev),
-			first_seen = min(first_seen, excluded.first_seen), last_seen = max(last_seen, excluded.last_seen),
-			count = count + excluded.count`,
-			k.fp, k.service, st.template, st.sev, st.first, st.last, st.count); err != nil {
-			_ = tx.Rollback()
-			return err
-		}
+		rows = append(rows, store.FingerprintRow{FP: k.fp, Service: k.service, Template: st.template, Sev: st.sev, First: st.first, Last: st.last, Count: st.count})
 	}
-	return tx.Commit()
+	return in.s.UpsertFingerprints(ctx, rows)
 }
 
 // eventFrom recognises lifecycle events emitted by the agent's Docker

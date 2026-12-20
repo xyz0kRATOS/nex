@@ -16,7 +16,7 @@ import (
 	"github.com/xyz0kRATOS/nex/internal/server/alerts/notify"
 	"github.com/xyz0kRATOS/nex/internal/server/incidents"
 	"github.com/xyz0kRATOS/nex/internal/server/query"
-	"github.com/xyz0kRATOS/nex/internal/server/store"
+	"github.com/xyz0kRATOS/nex/internal/server/store/sqlite"
 )
 
 // hook collects webhook deliveries.
@@ -68,7 +68,7 @@ func (h *hook) count() int {
 type fixture struct {
 	svc  *Service
 	q    *fakeQuerier
-	st   *store.Store
+	st   *sqlite.Store
 	hook *hook
 
 	mu  sync.Mutex // guards now: the service's Run loop reads it via clock
@@ -92,7 +92,7 @@ func (f *fixture) advance(d time.Duration) {
 func newFixture(t *testing.T, cfgChannels map[string]config.ChannelConfig) *fixture {
 	t.Helper()
 	ctx := context.Background()
-	st, err := store.Open(ctx, t.TempDir())
+	st, err := sqlite.Open(ctx, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}

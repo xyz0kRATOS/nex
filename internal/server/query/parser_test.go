@@ -26,10 +26,6 @@ func TestParse(t *testing.T) {
 	if !reflect.DeepEqual(f, want) {
 		t.Fatalf("got  %+v\nwant %+v", f, want)
 	}
-	expr, ok := f.FTS()
-	if !ok || expr != `"payment declined" AND "timeout" AND "error: x" NOT "retry"` {
-		t.Fatalf("fts = %q", expr)
-	}
 }
 
 func TestParseLevels(t *testing.T) {
@@ -74,13 +70,7 @@ func TestMatchesAndGlob(t *testing.T) {
 	if !Glob("*-api-*", "shop-api-1") || Glob("a*c", "abd") || !Glob("a*", "a") || Glob("x", "xy") {
 		t.Error("glob")
 	}
-	if globToLike(`50%_off*`) != `50\%\_off%` {
-		t.Errorf("like = %q", globToLike(`50%_off*`))
-	}
 	if !(Filter{}).Empty() {
 		t.Error("zero filter should be empty")
-	}
-	if _, ok := (Filter{NotWords: []string{"x"}}).FTS(); ok {
-		t.Error("negation-only filter cannot use FTS")
 	}
 }

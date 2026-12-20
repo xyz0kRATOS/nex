@@ -2,7 +2,6 @@ package query
 
 import (
 	"context"
-	"database/sql"
 	"sort"
 	"strconv"
 	"time"
@@ -48,68 +47,43 @@ func (e *Engine) SLOCounts(ctx context.Context, service, operation string, laten
 	}
 	var out []SLOBucket
 	if split.After(from) {
-		b, err := e.sloRows(ctx, e.s.Roll1h, time.Hour, service, operation, latencyMs, from, split)
+		b, err := e.sloRows(ctx, store.Res1h, time.Hour, service, operation, latencyMs, from, split)
 		if err != nil {
 			return nil, err
 		}
 		out = append(out, b...)
 	}
-	b, err := e.sloRows(ctx, e.s.Roll1m, time.Minute, service, operation, latencyMs, split, to)
+	b, err := e.sloRows(ctx, store.Res1m, time.Minute, service, operation, latencyMs, split, to)
 	if err != nil {
 		return nil, err
 	}
 	return append(out, b...), nil
 }
 
-func (e *Engine) sloRows(ctx context.Context, parts *store.Partitions, dur time.Duration, service, operation string,
+func (e *Engine) sloRows(ctx context.Context, res store.Resolution, dur time.Duration, service, operation string,
 	latencyMs float64, from, to time.Time,
 ) ([]SLOBucket, error) {
-	cols := "ts, calls, errors"
-	if latencyMs > 0 {
-		cols += ", sketch"
-	}
-	q := "SELECT " + cols + " FROM service_red WHERE service = ? AND ts >= ? AND ts < ?"
-	args := []any{service, from.Unix(), to.Unix()}
+	q := store.REDQuery{Table: store.REDServices, Resolution: res, From: from.Unix(), To: to.Unix(), A: &service, WithSketch: latencyMs > 0}
 	if operation != "" {
-		q += " AND operation = ?"
-		args = append(args, operation)
+		q.B = &operation
 	}
 	byTS := map[int64]*SLOBucket{}
-	for _, k := range parts.Keys(from, to) {
-		err := withPartition(ctx, parts, k, func(db *sql.DB) error {
-			rs, err := db.QueryContext(ctx, q, args...)
-			if err != nil {
-				return err
-			}
-			defer rs.Close()
-			for rs.Next() {
-				var ts int64
-				var calls, errs uint64
-				var blob []byte
-				dst := []any{&ts, &calls, &errs}
-				if latencyMs > 0 {
-					dst = append(dst, &blob)
-				}
-				if err := rs.Scan(dst...); err != nil {
-					return err
-				}
-				good := float64(calls - min(errs, calls))
-				if latencyMs > 0 {
-					good = float64(sketch.Decode(blob).CountAtMost(latencyMs))
-				}
-				b := byTS[ts]
-				if b == nil {
-					b = &SLOBucket{Start: time.Unix(ts, 0).UTC(), Dur: dur}
-					byTS[ts] = b
-				}
-				b.Good += good
-				b.Total += float64(calls)
-			}
-			return rs.Err()
-		})
-		if err != nil {
-			return nil, err
+	err := e.s.ScanRED(ctx, q, func(r store.REDRow) error {
+		good := float64(r.Calls - min(r.Errors, r.Calls))
+		if latencyMs > 0 {
+			good = float64(sketch.Decode(r.Sketch).CountAtMost(latencyMs))
 		}
+		b := byTS[r.TS]
+		if b == nil {
+			b = &SLOBucket{Start: time.Unix(r.TS, 0).UTC(), Dur: dur}
+			byTS[r.TS] = b
+		}
+		b.Good += good
+		b.Total += float64(r.Calls)
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
 	out := make([]SLOBucket, 0, len(byTS))
 	for _, b := range byTS {

@@ -39,6 +39,13 @@ func (c *Config) ValidateServer() error {
 	if s.DataDir == "" {
 		errs = append(errs, errors.New("server.data_dir: required"))
 	}
+	switch s.Storage.Backend {
+	case StorageSQLite:
+	case "clickhouse":
+		errs = append(errs, errors.New(`server.storage.backend: "clickhouse" is not implemented yet; use "sqlite" (see docs/storage-backends.md)`))
+	default:
+		errs = append(errs, fmt.Errorf(`server.storage.backend: unknown backend %q; only "sqlite" is implemented (ClickHouse is not implemented yet)`, s.Storage.Backend))
+	}
 	r := s.Retention
 	for _, d := range []struct {
 		name string

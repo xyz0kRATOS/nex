@@ -12,7 +12,7 @@ import (
 
 // applyLimits configures ingest quotas, cardinality caps, attribute limits
 // and head sampling (server.limits, server.sampling; docs/scaling.md).
-func applyLimits(cfg config.ServerConfig, st *store.Store, in *ingest.Ingester, log *slog.Logger) *quota.Limiter {
+func applyLimits(cfg config.ServerConfig, st store.Dimensions, in *ingest.Ingester, log *slog.Logger) *quota.Limiter {
 	l := cfg.Limits
 	st.SetLimits(store.Limits{
 		MaxResources: l.MaxResources, MaxSeries: l.MaxSeries, MaxSeriesPerMetric: l.MaxSeriesPerMetric,

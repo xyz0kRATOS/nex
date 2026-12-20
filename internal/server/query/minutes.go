@@ -2,9 +2,9 @@ package query
 
 import (
 	"context"
-	"database/sql"
 	"time"
 
+	"github.com/xyz0kRATOS/nex/internal/server/store"
 	"github.com/xyz0kRATOS/nex/internal/sketch"
 )
 
@@ -35,7 +35,7 @@ func (e *Engine) ServiceMinutes(ctx context.Context, from, to time.Time) (map[st
 		return st
 	}
 	sketches := map[string]map[int64]*sketch.Sketch{}
-	err := e.redRows(ctx, "service_red", "", nil, from, to, time.Minute, func(ts int64, svc, _ string, calls, errs uint64, sk *sketch.Sketch) {
+	err := e.redRows(ctx, store.REDServices, redFilter{}, from, to, time.Minute, func(ts int64, svc, _ string, calls, errs uint64, sk *sketch.Sketch) {
 		ts = ts / 60 * 60
 		st := get(svc, ts)
 		st.Calls += calls
@@ -59,31 +59,17 @@ func (e *Engine) ServiceMinutes(ctx context.Context, from, to time.Time) (map[st
 			}
 		}
 	}
-	for _, k := range e.s.Roll1m.Keys(from, to) {
-		err := withPartition(ctx, e.s.Roll1m, k, func(db *sql.DB) error {
-			rs, err := db.QueryContext(ctx, "SELECT ts, service, fp, count FROM error_counts WHERE ts >= ? AND ts < ?", from.Unix(), to.Unix())
-			if err != nil {
-				return err
-			}
-			defer rs.Close()
-			for rs.Next() {
-				var ts, fp, n int64
-				var svc string
-				if err := rs.Scan(&ts, &svc, &fp, &n); err != nil {
-					return err
-				}
-				st := get(svc, ts/60*60)
-				st.LogErrors += float64(n)
-				if st.Fingerprints == nil {
-					st.Fingerprints = map[int64]float64{}
-				}
-				st.Fingerprints[fp] += float64(n)
-			}
-			return rs.Err()
-		})
-		if err != nil {
-			return nil, err
+	err = e.s.ErrorCounts(ctx, store.ErrorCountQuery{Resolution: store.Res1m, From: from.Unix(), To: to.Unix()}, func(r store.ErrorCountRow) error {
+		st := get(r.Service, r.TS/60*60)
+		st.LogErrors += float64(r.Count)
+		if st.Fingerprints == nil {
+			st.Fingerprints = map[int64]float64{}
 		}
+		st.Fingerprints[r.FP] += float64(r.Count)
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
 	return out, nil
 }
