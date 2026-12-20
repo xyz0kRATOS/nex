@@ -70,8 +70,11 @@ Useful values (see [`values.yaml`](../deploy/helm/nex/values.yaml) for all):
 kustomize-friendly manifests in the `nex` namespace:
 
 ```sh
+# Optional, and only read on the server's first start: the first admin's password.
+kubectl apply -f deploy/kubernetes/namespace.yaml
+kubectl -n nex create secret generic nex-server --from-literal=admin-password='change-me'
 kubectl apply -k deploy/kubernetes
-kubectl -n nex create secret generic nex-server --from-literal=admin-password='change-me'   # optional
+kubectl -n nex rollout status statefulset/nex-server
 TOKEN=$(kubectl -n nex exec nex-server-0 -- nexctl token create --kind ingest --name k8s-agents)
 kubectl -n nex create secret generic nex-agent-token --from-literal=token="$TOKEN"
 ```
@@ -79,6 +82,18 @@ kubectl -n nex create secret generic nex-agent-token --from-literal=token="$TOKE
 Pin image versions, storage size or agent settings with an overlay
 (`images:`, patches on the `NEX_*` environment variables). `ingress.yaml` is
 included but not applied by default.
+
+## Uninstall
+
+`helm uninstall nex -n nex` (or `kubectl delete -k deploy/kubernetes`)
+leaves two things behind on purpose:
+
+- the server's volume (`data-nex-server-0`): StatefulSet volumes are kept.
+  Delete the PVC (or the namespace) to drop the data;
+- each node's `/var/lib/nex-agent` (a hostPath): the agent's disk spool and
+  log checkpoints. A later install on the same nodes resumes the log files
+  where they were and ships whatever was still spooled. Remove the directory
+  on the nodes for a clean start.
 
 ## What is collected
 
@@ -116,7 +131,7 @@ env:
 
 | Attribute | Value |
 |---|---|
-| `service.name` | First of: annotation `nex.io/service`, label `app.kubernetes.io/name`, label `app`, the owning workload's name, the pod name. SDK-set names win for OTLP data (unless it is the SDK's `unknown_service` placeholder). |
+| `service.name` | First of: annotation `nex.io/service`, label `app.kubernetes.io/name`, label `app`, the owning workload's name, the pod name (for static pods, without the `-<node>` suffix the kubelet adds: `etcd`, not `etcd-cp-1`). SDK-set names win for OTLP data (unless it is the SDK's `unknown_service` placeholder). |
 | `service.version` | Label `app.kubernetes.io/version`, if set. |
 | `k8s.namespace.name`, `k8s.pod.name`, `k8s.pod.uid`, `k8s.node.name` | The pod. |
 | `k8s.deployment.name`, `k8s.replicaset.name`, `k8s.statefulset.name`, `k8s.daemonset.name`, `k8s.job.name`, `k8s.cronjob.name` | The owning workload, following `ownerReferences` (ReplicaSet → Deployment and Job → CronJob are looked up once and cached). |
@@ -125,8 +140,10 @@ env:
 | `k8s.pod.label.<key>` | Pod labels in `agent.collectors.kubernetes.pod_labels` (default: `app` and the `app.kubernetes.io/*` recommended labels). |
 | `host.name` | The node name. |
 
-All resource attributes are stored with each resource, and visible in the
-log and trace detail views.
+All resource attributes are stored with each resource. The dashboard's log
+and trace detail views show the service, host and `container.name`
+(`<namespace>/<pod>/<container>`); the other `k8s.*` attributes are not shown
+there yet. Filter by them through `service.name` and `container:` (above).
 
 ## RBAC
 
@@ -142,7 +159,8 @@ The agent's ServiceAccount gets:
 Everything cluster-wide is **read-only**. Pod objects include their
 environment variables in the spec, but the agent keeps only the fields it
 needs (names, labels, owners, IPs, container statuses, limits, `nex.io/` and
-`prometheus.io/` annotations) and drops the rest on decode. The server needs
+`prometheus.io/` annotations, and `kubernetes.io/config.mirror`, which links a
+static pod to its log directory) and drops the rest on decode. The server needs
 no Kubernetes permissions (`automountServiceAccountToken: false`).
 
 ## Cluster events and leader election

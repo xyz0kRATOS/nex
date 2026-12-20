@@ -147,12 +147,19 @@ const (
 
 // ServiceName derives service.name, in order of precedence: the
 // nex.io/service annotation, the app.kubernetes.io/name label, the app label,
-// the owning workload's name, then the pod name.
+// the owning workload's name, then the pod name. Static pods (owned by their
+// Node) are named <name>-<node> by the kubelet: the node suffix is dropped so
+// that, e.g., every control-plane node's etcd is one service.
 func ServiceName(pod *k8sapi.Pod, w Workload) string {
 	m := pod.Metadata
 	for _, v := range []string{m.Annotations[AnnotationService], m.Labels["app.kubernetes.io/name"], m.Labels["app"], w.Name} {
 		if v = strings.TrimSpace(v); v != "" {
 			return v
+		}
+	}
+	if ref, ok := k8sapi.ControllerOf(m); ok && ref.Kind == "Node" && ref.Name != "" {
+		if base, ok := strings.CutSuffix(m.Name, "-"+ref.Name); ok && base != "" {
+			return base
 		}
 	}
 	return m.Name

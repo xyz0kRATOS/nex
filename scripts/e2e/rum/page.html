@@ -1,0 +1,36 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>nex RUM e2e</title>
+    <!-- __NEX__ and __KEY__ are replaced by serve.mjs -->
+    <script src="__NEX__/rum/nex-rum.js" data-key="__KEY__" async></script>
+  </head>
+  <body>
+    <h1>nex RUM e2e page</h1>
+    <div id="shift"></div>
+    <p id="big" style="font-size: 48px">Largest contentful paint candidate</p>
+    <script>
+      // Driven by rum.mjs once the SDK has loaded.
+      window.e2e = {
+        async calls() {
+          await fetch("/api/orders/12345?secret=x"); // same-origin, 200, id scrubbed
+          await fetch("/missing"); // 404
+          const x = new XMLHttpRequest(); // XHR
+          x.open("GET", "/api/items");
+          await new Promise((r) => { x.onloadend = r; x.send(); });
+        },
+        boom() {
+          setTimeout(() => { throw new TypeError("e2e boom"); });
+          Promise.reject(new Error("e2e rejection"));
+        },
+        shift() {
+          document.getElementById("shift").style.height = "300px";
+        },
+        route() {
+          history.pushState({}, "", "/checkout/987654");
+        },
+      };
+    </script>
+  </body>
+</html>

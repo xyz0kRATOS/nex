@@ -1,0 +1,13 @@
+# deploy/kubernetes with the locally built images (scripts/e2e/k8s.sh loads
+# them into the kind cluster as nex-server:e2e and nex-agent:e2e).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../../deploy/kubernetes
+images:
+  - name: ghcr.io/xyz0kratos/nex-server
+    newName: nex-server
+    newTag: e2e
+  - name: ghcr.io/xyz0kratos/nex-agent
+    newName: nex-agent
+    newTag: e2e
