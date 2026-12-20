@@ -68,6 +68,12 @@ func setFromString(fv reflect.Value, raw string) error {
 			return err
 		}
 		fv.SetInt(n)
+	case reflect.Float64:
+		f, err := strconv.ParseFloat(raw, 64)
+		if err != nil {
+			return err
+		}
+		fv.SetFloat(f)
 	case reflect.Slice:
 		if fv.Type().Elem().Kind() != reflect.String {
 			return fmt.Errorf("only settable in the config file")

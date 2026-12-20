@@ -101,6 +101,8 @@ func Run(ctx context.Context, l config.Loaded, log *slog.Logger) error {
 	}
 	pipe := pipeline.New(pcfg, exp, sp, log.With("component", "pipeline"))
 
+	sampler := newSampler(cfg.Sampling, pipe, log)
+
 	self := newSelfMonitor(pipe, hostAttrs, 30*time.Second, log)
 	collectors := []collector{self}
 	cc := cfg.Collectors
@@ -147,6 +149,12 @@ func Run(ctx context.Context, l config.Loaded, log *slog.Logger) error {
 	defer pipeCancel()
 	pipeDone := make(chan struct{})
 	go func() { pipe.Run(pipeCtx); close(pipeDone) }()
+	// The sampler stops after the collectors and before the pipeline, so
+	// buffered traces are decided and flushed.
+	sampCtx, sampCancel := context.WithCancel(context.WithoutCancel(ctx))
+	defer sampCancel()
+	sampDone := make(chan struct{})
+	go func() { sampler.Run(sampCtx); close(sampDone) }()
 
 	runCtx, stop := context.WithCancel(ctx)
 	defer stop()
@@ -175,6 +183,7 @@ func Run(ctx context.Context, l config.Loaded, log *slog.Logger) error {
 			"process":    self.Latest(),
 			"pipeline":   pipe.Stats(),
 			"redactions": redactor.Count(),
+			"sampling":   sampler.Stats(),
 		})
 	})
 	wg.Go(func() {
@@ -187,6 +196,8 @@ func Run(ctx context.Context, l config.Loaded, log *slog.Logger) error {
 	<-runCtx.Done()
 	log.Info("stopping collectors")
 	waitTimeout(&wg, 10*time.Second, log)
+	sampCancel()
+	<-sampDone
 	pipeCancel()
 	<-pipeDone
 	st := pipe.Stats()

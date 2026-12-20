@@ -101,6 +101,7 @@ func (a *API) Register(mux *http.ServeMux) {
 	a.registerObjects(mux)
 	a.registerWorkflow(mux)
 	a.registerAlerts(mux)
+	a.registerLimits(mux)
 }
 
 // ------------------------------------------------------------------- auth ---

@@ -57,6 +57,8 @@ type Auth struct {
 type cached struct {
 	id      int64
 	kind    string
+	name    string
+	rates   TokenRates
 	expires time.Time
 }
 
@@ -89,13 +91,32 @@ func tokenPrefix(kind string) string {
 
 // Token describes a stored API token (never the secret).
 type Token struct {
-	ID         int64     `json:"id"`
-	Name       string    `json:"name"`
-	Kind       string    `json:"kind"`
-	Prefix     string    `json:"prefix"`
-	CreatedAt  time.Time `json:"created_at"`
-	LastUsedAt time.Time `json:"last_used_at"`
-	Revoked    bool      `json:"revoked"`
+	ID         int64      `json:"id"`
+	Name       string     `json:"name"`
+	Kind       string     `json:"kind"`
+	Prefix     string     `json:"prefix"`
+	CreatedAt  time.Time  `json:"created_at"`
+	LastUsedAt time.Time  `json:"last_used_at"`
+	Revoked    bool       `json:"revoked"`
+	Rates      TokenRates `json:"rates"`
+}
+
+// TokenRates are an ingest token's per-second limits (records per signal,
+// uncompressed bytes). 0 uses the server.limits default; negative means
+// unlimited.
+type TokenRates struct {
+	Logs   int64 `json:"logs"`
+	Spans  int64 `json:"spans"`
+	Points int64 `json:"points"`
+	Bytes  int64 `json:"bytes"`
+}
+
+// TokenInfo is a verified token.
+type TokenInfo struct {
+	ID    int64
+	Kind  string
+	Name  string
+	Rates TokenRates
 }
 
 // CreateToken stores a new token and returns its secret (shown once).
@@ -125,7 +146,8 @@ func (a *Auth) CreateToken(ctx context.Context, name, kind string) (string, Toke
 
 // ListTokens returns all tokens, newest first.
 func (a *Auth) ListTokens(ctx context.Context) ([]Token, error) {
-	rows, err := a.db.QueryContext(ctx, `SELECT id, name, kind, prefix, created_at, last_used_at, revoked_at FROM api_tokens ORDER BY id DESC`)
+	rows, err := a.db.QueryContext(ctx, `SELECT id, name, kind, prefix, created_at, last_used_at, revoked_at,
+		rate_logs, rate_spans, rate_points, rate_bytes FROM api_tokens ORDER BY id DESC`)
 	if err != nil {
 		return nil, err
 	}
@@ -134,7 +156,8 @@ func (a *Auth) ListTokens(ctx context.Context) ([]Token, error) {
 	for rows.Next() {
 		var t Token
 		var created, used, revoked int64
-		if err := rows.Scan(&t.ID, &t.Name, &t.Kind, &t.Prefix, &created, &used, &revoked); err != nil {
+		if err := rows.Scan(&t.ID, &t.Name, &t.Kind, &t.Prefix, &created, &used, &revoked,
+			&t.Rates.Logs, &t.Rates.Spans, &t.Rates.Points, &t.Rates.Bytes); err != nil {
 			return nil, err
 		}
 		t.CreatedAt = time.Unix(0, created)
@@ -164,11 +187,34 @@ func (a *Auth) RevokeToken(ctx context.Context, idOrPrefix string) error {
 	return nil
 }
 
+// SetTokenRates changes a token's ingest rate overrides, by id or prefix.
+// Running servers apply it within CacheTTL.
+func (a *Auth) SetTokenRates(ctx context.Context, idOrPrefix string, r TokenRates) error {
+	res, err := a.db.ExecContext(ctx, `UPDATE api_tokens SET rate_logs = ?, rate_spans = ?, rate_points = ?, rate_bytes = ?
+		WHERE revoked_at = 0 AND (CAST(id AS TEXT) = ? OR prefix = ?)`, r.Logs, r.Spans, r.Points, r.Bytes, idOrPrefix, idOrPrefix)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	a.mu.Lock()
+	a.cache = map[[32]byte]cached{}
+	a.mu.Unlock()
+	return nil
+}
+
 // VerifyToken checks secret and returns the token id. wantKind "" accepts any kind.
 func (a *Auth) VerifyToken(ctx context.Context, secret, wantKind string) (int64, string, error) {
+	t, err := a.Verify(ctx, secret, wantKind)
+	return t.ID, t.Kind, err
+}
+
+// Verify checks secret and returns the token. wantKind "" accepts any kind.
+func (a *Auth) Verify(ctx context.Context, secret, wantKind string) (TokenInfo, error) {
 	secret = strings.TrimSpace(secret)
 	if !strings.HasPrefix(secret, "nexi_") && !strings.HasPrefix(secret, "nexr_") {
-		return 0, "", ErrInvalid
+		return TokenInfo{}, ErrInvalid
 	}
 	h := sha256.Sum256([]byte(secret))
 	now := time.Now()
@@ -177,13 +223,14 @@ func (a *Auth) VerifyToken(ctx context.Context, secret, wantKind string) (int64,
 	a.mu.Unlock()
 	if !ok || now.After(c.expires) {
 		var stored []byte
-		err := a.db.QueryRowContext(ctx, `SELECT id, kind, token_hash FROM api_tokens WHERE token_hash = ? AND revoked_at = 0`, h[:]).
-			Scan(&c.id, &c.kind, &stored)
+		err := a.db.QueryRowContext(ctx, `SELECT id, kind, name, rate_logs, rate_spans, rate_points, rate_bytes, token_hash
+			FROM api_tokens WHERE token_hash = ? AND revoked_at = 0`, h[:]).
+			Scan(&c.id, &c.kind, &c.name, &c.rates.Logs, &c.rates.Spans, &c.rates.Points, &c.rates.Bytes, &stored)
 		if errors.Is(err, sql.ErrNoRows) || (err == nil && subtle.ConstantTimeCompare(stored, h[:]) != 1) {
-			return 0, "", ErrInvalid
+			return TokenInfo{}, ErrInvalid
 		}
 		if err != nil {
-			return 0, "", err
+			return TokenInfo{}, err
 		}
 		c.expires = now.Add(a.CacheTTL)
 		a.mu.Lock()
@@ -191,12 +238,12 @@ func (a *Auth) VerifyToken(ctx context.Context, secret, wantKind string) (int64,
 		a.mu.Unlock()
 	}
 	if wantKind != "" && c.kind != wantKind {
-		return 0, "", ErrInvalid
+		return TokenInfo{}, ErrInvalid
 	}
 	a.mu.Lock()
 	a.used[c.id] = now.UnixNano()
 	a.mu.Unlock()
-	return c.id, c.kind, nil
+	return TokenInfo{ID: c.id, Kind: c.kind, Name: c.name, Rates: c.rates}, nil
 }
 
 // FlushUsage persists last-used timestamps.

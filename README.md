@@ -127,6 +127,7 @@ nex-server config validate
 - [REST API and search syntax](docs/api.md)
 - [Grafana: Prometheus-compatible API and PromQL subset](docs/grafana.md)
 - [Configuration reference](docs/config.md)
+- [Scaling: ingest quotas, cardinality limits, trace sampling](docs/scaling.md)
 - [Security notes](docs/security.md)
 - Benchmarks: [agent](docs/benchmarks/agent.md), [server](docs/benchmarks/server.md)
 - [Development](docs/development.md)

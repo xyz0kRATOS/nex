@@ -12,6 +12,8 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strconv"
+	"strings"
 	"text/tabwriter"
 	"time"
 
@@ -31,13 +33,20 @@ Usage:
   nexctl [--config FILE] [--data-dir DIR] <command>
 
 Commands:
-  token create --kind ingest|read --name NAME   create a token (the secret is shown once)
+  token create --kind ingest|read --name NAME [--rate RATES]
+                                                create a token (the secret is shown once)
+  token update ID|PREFIX --rate RATES           change an ingest token's rate limits
   token list                                    list tokens
   token revoke ID|PREFIX                        revoke a token
   user create --email EMAIL [--role admin|viewer] [--password PW]
                                                 create a user (password generated if omitted)
   user passwd --email EMAIL [--password PW]     set a password (generated if omitted)
   version                                       print build info
+
+RATES are per-second ingest limits for one token, e.g.
+  --rate logs=2000,spans=5000,points=10000,bytes=5MiB
+Each value is a number, "unlimited", or "default" (server.limits). Keys left
+out are unchanged on update. Running servers apply changes within 30s.
 
 The data directory defaults to server.data_dir from nex.yaml (or $NEX_SERVER_DATA_DIR).
 `
@@ -98,8 +107,17 @@ func run(args []string, stdout, stderr io.Writer) int {
 	email := sub.String("email", "", "user email")
 	role := sub.String("role", auth.RoleViewer, "user role: admin or viewer")
 	password := sub.String("password", "", "password (generated if empty)")
-	if err := sub.Parse(rest[2:]); err != nil {
-		return 2
+	rate := sub.String("rate", "", "ingest rate limits, e.g. logs=1000,bytes=5MiB")
+	// Flags may come before or after the positional argument.
+	var pos []string
+	for args := rest[2:]; ; {
+		if err := sub.Parse(args); err != nil {
+			return 2
+		}
+		if args = sub.Args(); len(args) == 0 {
+			break
+		}
+		pos, args = append(pos, args[0]), args[1:]
 	}
 
 	fail := func(err error) int {
@@ -108,19 +126,62 @@ func run(args []string, stdout, stderr io.Writer) int {
 	}
 	switch rest[0] + " " + rest[1] {
 	case "token create":
+		var rates auth.TokenRates
+		if *rate != "" {
+			if *kind != auth.KindIngest {
+				return fail(errors.New("--rate applies to ingest tokens only"))
+			}
+			if rates, err = parseRates(*rate, rates); err != nil {
+				return fail(err)
+			}
+		}
 		secret, t, err := a.CreateToken(ctx, *name, *kind)
 		if err != nil {
 			return fail(err)
 		}
+		if *rate != "" {
+			if err := a.SetTokenRates(ctx, fmt.Sprint(t.ID), rates); err != nil {
+				return fail(err)
+			}
+		}
 		fmt.Fprintf(stderr, "created %s token %q (id %d). Store the secret now; it is not shown again:\n", t.Kind, t.Name, t.ID)
 		fmt.Fprintln(stdout, secret)
+	case "token update":
+		if len(pos) != 1 || *rate == "" {
+			return fail(errors.New("usage: nexctl token update ID|PREFIX --rate RATES"))
+		}
+		toks, err := a.ListTokens(ctx)
+		if err != nil {
+			return fail(err)
+		}
+		var cur *auth.Token
+		for i := range toks {
+			if fmt.Sprint(toks[i].ID) == pos[0] || toks[i].Prefix == pos[0] {
+				cur = &toks[i]
+				break
+			}
+		}
+		if cur == nil || cur.Revoked {
+			return fail(auth.ErrNotFound)
+		}
+		if cur.Kind != auth.KindIngest {
+			return fail(errors.New("--rate applies to ingest tokens only"))
+		}
+		rates, err := parseRates(*rate, cur.Rates)
+		if err != nil {
+			return fail(err)
+		}
+		if err := a.SetTokenRates(ctx, fmt.Sprint(cur.ID), rates); err != nil {
+			return fail(err)
+		}
+		fmt.Fprintf(stdout, "token %d rates: %s (running servers apply this within 30s)\n", cur.ID, formatRates(rates))
 	case "token list":
 		toks, err := a.ListTokens(ctx)
 		if err != nil {
 			return fail(err)
 		}
 		tw := tabwriter.NewWriter(stdout, 2, 4, 2, ' ', 0)
-		fmt.Fprintln(tw, "ID\tNAME\tKIND\tPREFIX\tCREATED\tLAST USED\tSTATUS")
+		fmt.Fprintln(tw, "ID\tNAME\tKIND\tPREFIX\tCREATED\tLAST USED\tSTATUS\tRATES")
 		for _, t := range toks {
 			used, status := "never", "active"
 			if !t.LastUsedAt.IsZero() {
@@ -129,14 +190,18 @@ func run(args []string, stdout, stderr io.Writer) int {
 			if t.Revoked {
 				status = "revoked"
 			}
-			fmt.Fprintf(tw, "%d\t%s\t%s\t%s…\t%s\t%s\t%s\n", t.ID, t.Name, t.Kind, t.Prefix, t.CreatedAt.Format(time.DateTime), used, status)
+			rates := "-"
+			if t.Kind == auth.KindIngest {
+				rates = formatRates(t.Rates)
+			}
+			fmt.Fprintf(tw, "%d\t%s\t%s\t%s…\t%s\t%s\t%s\t%s\n", t.ID, t.Name, t.Kind, t.Prefix, t.CreatedAt.Format(time.DateTime), used, status, rates)
 		}
 		_ = tw.Flush()
 	case "token revoke":
-		if sub.NArg() != 1 {
+		if len(pos) != 1 {
 			return fail(errors.New("usage: nexctl token revoke ID|PREFIX"))
 		}
-		if err := a.RevokeToken(ctx, sub.Arg(0)); err != nil {
+		if err := a.RevokeToken(ctx, pos[0]); err != nil {
 			return fail(err)
 		}
 		fmt.Fprintln(stdout, "revoked (running servers stop accepting it within 30s)")
@@ -166,4 +231,69 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	return 0
+}
+
+// parseRates applies "logs=1000,spans=unlimited,bytes=5MiB" on top of cur.
+// Values: a number (bytes accepts sizes), "unlimited" or "default".
+func parseRates(spec string, cur auth.TokenRates) (auth.TokenRates, error) {
+	for item := range strings.SplitSeq(spec, ",") {
+		item = strings.TrimSpace(item)
+		if item == "" {
+			continue
+		}
+		k, v, ok := strings.Cut(item, "=")
+		if !ok {
+			return cur, fmt.Errorf("--rate: want key=value, got %q", item)
+		}
+		var n int64
+		switch v = strings.ToLower(strings.TrimSpace(v)); v {
+		case "unlimited", "-1":
+			n = -1
+		case "default", "0":
+			n = 0
+		default:
+			if k == "bytes" {
+				b, err := config.ParseByteSize(v)
+				if err != nil || b <= 0 {
+					return cur, fmt.Errorf("--rate bytes: invalid size %q", v)
+				}
+				n = int64(b)
+			} else {
+				x, err := strconv.ParseInt(v, 10, 64)
+				if err != nil || x <= 0 {
+					return cur, fmt.Errorf("--rate %s: want a positive number, unlimited or default (got %q)", k, v)
+				}
+				n = x
+			}
+		}
+		switch strings.TrimSpace(k) {
+		case "logs":
+			cur.Logs = n
+		case "spans":
+			cur.Spans = n
+		case "points":
+			cur.Points = n
+		case "bytes":
+			cur.Bytes = n
+		default:
+			return cur, fmt.Errorf("--rate: unknown key %q (want logs, spans, points or bytes)", k)
+		}
+	}
+	return cur, nil
+}
+
+func formatRates(r auth.TokenRates) string {
+	f := func(n int64, bytes bool) string {
+		switch {
+		case n < 0:
+			return "unlimited"
+		case n == 0:
+			return "default"
+		case bytes:
+			return config.ByteSize(n).String() + "/s"
+		default:
+			return strconv.FormatInt(n, 10) + "/s"
+		}
+	}
+	return fmt.Sprintf("logs=%s,spans=%s,points=%s,bytes=%s", f(r.Logs, false), f(r.Spans, false), f(r.Points, false), f(r.Bytes, true))
 }

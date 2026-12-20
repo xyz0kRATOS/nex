@@ -10,11 +10,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	collogspb "go.opentelemetry.io/proto/otlp/collector/logs/v1"
 	colmetricspb "go.opentelemetry.io/proto/otlp/collector/metrics/v1"
@@ -27,7 +29,10 @@ import (
 
 	"github.com/xyz0kRATOS/nex/internal/fingerprint"
 	"github.com/xyz0kRATOS/nex/internal/otlprecv"
+	"github.com/xyz0kRATOS/nex/internal/otlpx"
+	"github.com/xyz0kRATOS/nex/internal/sampling"
 	"github.com/xyz0kRATOS/nex/internal/server/logmetric"
+	"github.com/xyz0kRATOS/nex/internal/server/quota"
 	"github.com/xyz0kRATOS/nex/internal/server/store"
 )
 
@@ -54,10 +59,44 @@ type Ingester struct {
 	// definitions. With none defined it costs one atomic load per request.
 	LogMetrics *logmetric.Registry
 
+	// Quota rate-limits requests per ingest token (nil: unlimited).
+	Quota *quota.Limiter
+	// Attrs bounds the attributes stored per record.
+	Attrs AttrLimits
+	// Sampling stores a share of the traces sent straight to the server.
+	Sampling Sampling
+	// Log receives cardinality warnings (nil: discarded).
+	Log *slog.Logger
+
 	fpMu sync.Mutex
 	fps  map[fpKey]*fpStat
 
-	logs, spans, points, unsupported, outOfRange atomic.Int64
+	warnMu sync.Mutex
+	warned map[string]time.Time // cardinality warnings, at most one a minute per key
+
+	logs, spans, points, unsupported, outOfRange           atomic.Int64
+	sampledOut, resOverflow, seriesOverflow, seriesDropped atomic.Int64
+	attrsDropped, attrsTruncated                           atomic.Int64
+}
+
+// AttrLimits bounds attributes per log record, span, resource and metric
+// point. Zero values are unlimited.
+type AttrLimits struct {
+	MaxAttributes int // per record; the rest are dropped
+	MaxValueBytes int // longer values are cut at a UTF-8 boundary
+}
+
+// Sampling is head sampling for spans that did not pass an agent's tail
+// sampler. Unsampled spans still feed RED and edge aggregation.
+type Sampling struct {
+	Enabled     bool
+	Probability float64
+	KeepErrors  bool
+}
+
+// keep reports whether a span of traceID is stored.
+func (s Sampling) keep(traceID []byte, isErr bool) bool {
+	return !s.Enabled || (s.KeepErrors && isErr) || sampling.Keep(traceID, s.Probability)
 }
 
 // Window is how far from the receive time a record may be stamped. Records
@@ -94,7 +133,10 @@ type fpStat struct {
 
 // New returns an Ingester.
 func New(s *store.Store, w *store.Writer, agg *Aggregator) *Ingester {
-	return &Ingester{s: s, w: w, agg: agg, SubmitTimeout: 5 * time.Second, Window: Window{Future: time.Hour}, fps: map[fpKey]*fpStat{}}
+	return &Ingester{
+		s: s, w: w, agg: agg, SubmitTimeout: 5 * time.Second, Window: Window{Future: time.Hour},
+		fps: map[fpKey]*fpStat{}, warned: map[string]time.Time{},
+	}
 }
 
 func (in *Ingester) submit(ctx context.Context, b *store.Batch) error {
@@ -120,7 +162,7 @@ type res struct {
 }
 
 func (in *Ingester) resource(ctx context.Context, r *resourcepb.Resource) (res, error) {
-	attrs := attrMap(r.GetAttributes())
+	attrs := in.attrMap(r.GetAttributes())
 	svc := attrs["service.name"]
 	if svc == "" {
 		svc = UnknownService
@@ -129,6 +171,11 @@ func (in *Ingester) resource(ctx context.Context, r *resourcepb.Resource) (res, 
 		Service: svc, Namespace: attrs["service.namespace"], Host: attrs["host.name"],
 		ContainerID: attrs["container.id"], ContainerName: attrs["container.name"], Attrs: attrs,
 	})
+	if errors.Is(err, store.ErrCardinality) {
+		in.resOverflow.Add(1)
+		in.warnCardinality("resources", "resource cap reached; new resources share an overflow resource", "service", svc)
+		id, err = in.s.OverflowResourceID(ctx, svc)
+	}
 	if err != nil {
 		return res{}, fmt.Errorf("resource: %w", err)
 	}
@@ -139,6 +186,15 @@ func (in *Ingester) resource(ctx context.Context, r *resourcepb.Resource) (res, 
 
 // ConsumeLogs implements otlprecv.Sink.
 func (in *Ingester) ConsumeLogs(ctx context.Context, req *collogspb.ExportLogsServiceRequest) error {
+	n := 0
+	for _, rl := range req.ResourceLogs {
+		for _, sl := range rl.ScopeLogs {
+			n += len(sl.LogRecords)
+		}
+	}
+	if err := in.Quota.Allow(ctx, quota.Logs, n, req); err != nil {
+		return err
+	}
 	b := &store.Batch{}
 	now := time.Now().UnixNano()
 	lm := in.LogMetrics.Current()
@@ -204,7 +260,7 @@ func (in *Ingester) logRow(r res, lr *logspb.LogRecord, now int64) store.LogRow 
 		TS: ts, Observed: observed, ResourceID: r.id, Service: r.service,
 		Sev: sev, SevText: sevText, Body: body,
 		TraceID: validID(lr.TraceId, 16), SpanID: validID(lr.SpanId, 8),
-		Attrs: attrJSON(lr.Attributes),
+		Attrs: in.attrJSON(lr.Attributes),
 	}
 	// Fingerprint warnings and errors: that's what incidents group by, and
 	// skipping info/debug keeps the per-line CPU cost low.
@@ -283,6 +339,15 @@ func eventFrom(r res, lr *logspb.LogRecord, row store.LogRow) (store.EventRow, b
 
 // ConsumeTraces implements otlprecv.Sink.
 func (in *Ingester) ConsumeTraces(ctx context.Context, req *coltracepb.ExportTraceServiceRequest) error {
+	n := 0
+	for _, rs := range req.ResourceSpans {
+		for _, ss := range rs.ScopeSpans {
+			n += len(ss.Spans)
+		}
+	}
+	if err := in.Quota.Allow(ctx, quota.Spans, n, req); err != nil {
+		return err
+	}
 	b := &store.Batch{}
 	traces := map[string]*store.TraceRow{}
 	now := time.Now().UnixNano()
@@ -293,9 +358,17 @@ func (in *Ingester) ConsumeTraces(ctx context.Context, req *coltracepb.ExportTra
 		}
 		var newest int64
 		for _, ss := range rs.ScopeSpans {
+			// Spans an agent's tail sampler already decided on skip head sampling.
+			decided := sampling.ScopeDecided(ss.Scope)
 			for _, sp := range ss.Spans {
-				row, isErr, ok := spanRow(r, sp)
+				row, isErr, stub, ok := in.spanRow(r, sp)
 				if !ok || !in.inWindow(row.Start, now, in.Window.Spans) {
+					continue
+				}
+				if stub || (!decided && !in.Sampling.keep(row.TraceID, isErr)) {
+					// Sampled out: count it in RED and edges, store nothing.
+					in.aggregateOnly(row, isErr)
+					newest = max(newest, row.Start)
 					continue
 				}
 				b.Spans = append(b.Spans, row)
@@ -326,16 +399,24 @@ func (in *Ingester) ConsumeTraces(ctx context.Context, req *coltracepb.ExportTra
 	return in.submit(ctx, b)
 }
 
-// spanRow converts a span; ok is false for spans without valid ids.
-func spanRow(r res, sp *tracepb.Span) (row store.SpanRow, isErr, ok bool) {
+func (in *Ingester) aggregateOnly(row store.SpanRow, isErr bool) {
+	in.sampledOut.Add(1)
+	in.agg.Span(&row, isErr)
+}
+
+// spanRow converts a span; ok is false for spans without valid ids. stub
+// reports a span an agent sampled out (sampling.StubAttr): its attributes
+// and events are not encoded since it won't be stored.
+func (in *Ingester) spanRow(r res, sp *tracepb.Span) (row store.SpanRow, isErr, stub, ok bool) {
 	tid, sid := validID(sp.TraceId, 16), validID(sp.SpanId, 8)
 	if tid == nil || sid == nil {
-		return store.SpanRow{}, false, false
+		return store.SpanRow{}, false, false, false
 	}
 	start := int64(sp.StartTimeUnixNano) //nolint:gosec // nanos since 1970 fit
 	end := int64(sp.EndTimeUnixNano)     //nolint:gosec // see above
 	dur := max(end-start, 0)
-	attrs := attrMap(sp.Attributes)
+	attrs := in.attrMap(sp.Attributes)
+	stub = attrs[sampling.StubAttr] == "true"
 	httpStatus := firstInt(attrs, "http.response.status_code", "http.status_code")
 	status := int32(sp.Status.GetCode())
 	kind := int32(sp.Kind)
@@ -345,9 +426,16 @@ func spanRow(r res, sp *tracepb.Span) (row store.SpanRow, isErr, ok bool) {
 		TraceID: tid, SpanID: sid, ParentSpanID: validID(sp.ParentSpanId, 8),
 		Service: r.service, Name: sp.Name, Kind: kind, Start: start, Dur: dur,
 		Status: status, StatusMsg: sp.Status.GetMessage(), HTTPStatus: int32(httpStatus), //nolint:gosec // HTTP codes are small
-		Peer: peerOf(attrs), ResourceID: r.id, Attrs: attrJSON(sp.Attributes), Events: eventsJSON(sp.Events),
+		Peer: peerOf(attrs), ResourceID: r.id,
 	}
-	return row, isErr, true
+	if !stub {
+		if len(attrs) > 0 {
+			b, _ := json.Marshal(attrs) // the map built above; no second conversion
+			row.Attrs = string(b)
+		}
+		row.Events = in.eventsJSON(sp.Events)
+	}
+	return row, isErr, stub, true
 }
 
 // peerOf names the remote side of a client span when the callee may not be
@@ -373,7 +461,7 @@ func peerOf(a map[string]string) string {
 	return ""
 }
 
-func eventsJSON(evs []*tracepb.Span_Event) string {
+func (in *Ingester) eventsJSON(evs []*tracepb.Span_Event) string {
 	if len(evs) == 0 {
 		return ""
 	}
@@ -384,7 +472,7 @@ func eventsJSON(evs []*tracepb.Span_Event) string {
 	}
 	out := make([]ev, 0, min(len(evs), 32))
 	for _, e := range evs[:min(len(evs), 32)] {
-		out = append(out, ev{Name: e.Name, Time: int64(e.TimeUnixNano), Attrs: attrMap(e.Attributes)}) //nolint:gosec // nanos fit
+		out = append(out, ev{Name: e.Name, Time: int64(e.TimeUnixNano), Attrs: in.attrMap(e.Attributes)}) //nolint:gosec // nanos fit
 	}
 	b, _ := json.Marshal(out)
 	return string(b)
@@ -394,6 +482,17 @@ func eventsJSON(evs []*tracepb.Span_Event) string {
 
 // ConsumeMetrics implements otlprecv.Sink.
 func (in *Ingester) ConsumeMetrics(ctx context.Context, req *colmetricspb.ExportMetricsServiceRequest) error {
+	n := 0
+	for _, rm := range req.ResourceMetrics {
+		for _, sm := range rm.ScopeMetrics {
+			for _, m := range sm.Metrics {
+				n += otlpx.DataPoints(m)
+			}
+		}
+	}
+	if err := in.Quota.Allow(ctx, quota.Points, n, req); err != nil {
+		return err
+	}
 	b := &store.Batch{}
 	for _, rm := range req.ResourceMetrics {
 		r, err := in.resource(ctx, rm.GetResource())
@@ -428,12 +527,15 @@ func (in *Ingester) metric(ctx context.Context, r res, m *metricspb.Metric, b *s
 			if !in.inWindow(int64(p.TimeUnixNano), now, in.Window.Points) { //nolint:gosec // overflow goes negative and is rejected
 				continue
 			}
-			id, err := in.s.SeriesID(ctx, store.Series{
+			id, ok, err := in.seriesID(ctx, store.Series{
 				Name: m.Name, Type: typ, Temporality: temporality, Monotonic: monotonic, Unit: m.Unit,
-				ResourceID: r.id, Service: r.service, Labels: attrMap(p.Attributes),
+				ResourceID: r.id, Service: r.service, Labels: in.attrMap(p.Attributes),
 			})
 			if err != nil {
 				return err
+			}
+			if !ok {
+				continue
 			}
 			var v float64
 			switch x := p.Value.(type) {
@@ -459,12 +561,15 @@ func (in *Ingester) metric(ctx context.Context, r res, m *metricspb.Metric, b *s
 			if !in.inWindow(int64(p.TimeUnixNano), now, in.Window.Points) { //nolint:gosec // overflow goes negative and is rejected
 				continue
 			}
-			id, err := in.s.SeriesID(ctx, store.Series{
+			id, ok, err := in.seriesID(ctx, store.Series{
 				Name: m.Name, Type: store.MetricHistogram, Temporality: int(d.Histogram.AggregationTemporality),
-				Unit: m.Unit, ResourceID: r.id, Service: r.service, Labels: attrMap(p.Attributes),
+				Unit: m.Unit, ResourceID: r.id, Service: r.service, Labels: in.attrMap(p.Attributes),
 			})
 			if err != nil {
 				return newest, err
+			}
+			if !ok {
+				continue
 			}
 			bounds, _ := json.Marshal(p.ExplicitBounds)
 			counts, _ := json.Marshal(p.BucketCounts)
@@ -482,6 +587,46 @@ func (in *Ingester) metric(ctx context.Context, r res, m *metricspb.Metric, b *s
 	return newest, nil
 }
 
+// seriesID resolves a series, folding it into the metric's overflow series
+// when a cardinality cap is reached. ok is false when the point must be
+// dropped (the overflow budget is exhausted too).
+func (in *Ingester) seriesID(ctx context.Context, sr store.Series) (id int64, ok bool, err error) {
+	id, err = in.s.SeriesID(ctx, sr)
+	if !errors.Is(err, store.ErrCardinality) {
+		return id, err == nil, err
+	}
+	in.warnCardinality("metric:"+sr.Name, "metric series cap reached; new series go to the overflow series", "metric", sr.Name)
+	id, err = in.s.OverflowSeriesID(ctx, sr)
+	if errors.Is(err, store.ErrCardinality) {
+		in.seriesDropped.Add(1)
+		return 0, false, nil
+	}
+	if err != nil {
+		return 0, false, err
+	}
+	in.seriesOverflow.Add(1)
+	return id, true, nil
+}
+
+// warnCardinality logs at most once a minute per key.
+func (in *Ingester) warnCardinality(key, msg string, args ...any) {
+	if in.Log == nil {
+		return
+	}
+	now := time.Now()
+	in.warnMu.Lock()
+	if last, ok := in.warned[key]; ok && now.Sub(last) < time.Minute {
+		in.warnMu.Unlock()
+		return
+	}
+	if len(in.warned) >= 10_000 { // keys are metric names: bound the map
+		clear(in.warned)
+	}
+	in.warned[key] = now
+	in.warnMu.Unlock()
+	in.Log.Warn(msg, args...)
+}
+
 // Stats reports items ingested since start.
 type Stats struct {
 	Logs        int64 `json:"logs"`
@@ -489,11 +634,28 @@ type Stats struct {
 	Points      int64 `json:"points"`
 	Unsupported int64 `json:"unsupported_metrics"`
 	OutOfRange  int64 `json:"out_of_range"` // dropped: timestamp outside Window
+	// SampledOut spans were counted in RED/edges but not stored.
+	SampledOut int64 `json:"sampled_out_spans"`
+	// ResourceOverflow requests used an overflow resource (cap reached).
+	ResourceOverflow int64 `json:"resource_overflow"`
+	// SeriesOverflow points went to an overflow series; SeriesDropped points
+	// were dropped because the overflow budget was exhausted too.
+	SeriesOverflow int64 `json:"series_overflow_points"`
+	SeriesDropped  int64 `json:"series_dropped_points"`
+	// AttrsDropped / AttrsTruncated count attributes over the limits.
+	AttrsDropped   int64 `json:"attributes_dropped"`
+	AttrsTruncated int64 `json:"attributes_truncated"`
 }
 
 // Stats returns counters.
 func (in *Ingester) Stats() Stats {
-	return Stats{in.logs.Load(), in.spans.Load(), in.points.Load(), in.unsupported.Load(), in.outOfRange.Load()}
+	return Stats{
+		Logs: in.logs.Load(), Spans: in.spans.Load(), Points: in.points.Load(),
+		Unsupported: in.unsupported.Load(), OutOfRange: in.outOfRange.Load(),
+		SampledOut: in.sampledOut.Load(), ResourceOverflow: in.resOverflow.Load(),
+		SeriesOverflow: in.seriesOverflow.Load(), SeriesDropped: in.seriesDropped.Load(),
+		AttrsDropped: in.attrsDropped.Load(), AttrsTruncated: in.attrsTruncated.Load(),
+	}
 }
 
 // ---------------------------------------------------------------- helpers ---
@@ -518,11 +680,45 @@ func attrMap(kvs []*commonpb.KeyValue) map[string]string {
 	return m
 }
 
-func attrJSON(kvs []*commonpb.KeyValue) string {
+// attrMap converts attributes, applying the attribute limits.
+func (in *Ingester) attrMap(kvs []*commonpb.KeyValue) map[string]string {
+	n := len(kvs)
+	if lim := in.Attrs.MaxAttributes; lim > 0 && n > lim {
+		in.attrsDropped.Add(int64(n - lim))
+		n = lim
+	}
+	m := make(map[string]string, n)
+	truncated := 0
+	for _, kv := range kvs[:n] {
+		v := anyString(kv.Value)
+		if lim := in.Attrs.MaxValueBytes; lim > 0 && len(v) > lim {
+			v = truncateUTF8(v, lim)
+			truncated++
+		}
+		m[kv.Key] = v
+	}
+	if truncated > 0 {
+		in.attrsTruncated.Add(int64(truncated))
+	}
+	return m
+}
+
+// truncateUTF8 cuts s to at most n bytes without splitting a character.
+func truncateUTF8(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n]
+}
+
+func (in *Ingester) attrJSON(kvs []*commonpb.KeyValue) string {
 	if len(kvs) == 0 {
 		return ""
 	}
-	b, _ := json.Marshal(attrMap(kvs))
+	b, _ := json.Marshal(in.attrMap(kvs))
 	return string(b)
 }
 

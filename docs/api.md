@@ -58,7 +58,7 @@ The default is the last hour.
 
 | Method and path | Params | Returns |
 |---|---|---|
-| `GET /status` | | Version, uptime, storage bytes per area, writer stats, ingest counters, process RSS. |
+| `GET /status` | | Version, uptime, storage bytes per area, writer stats, ingest counters (including sampled-out spans and cardinality overflow), per-token ingest `quotas` (accepted, throttled, limits), `cardinality` summary, process RSS. |
 | `GET /services` | `from, to` | Every service with calls, errors, rate, error rate, p50/p95/p99 and operations. |
 | `GET /services/{name}/red` | `from, to, step, operation` | Request rate, errors and latency percentiles over time. |
 | `GET /edges` | `from, to` | Service-to-service calls with error rate and p50/p95/p99. Callees that aren't instrumented (databases, external APIs) appear by name, e.g. `postgresql:payments`. |
@@ -192,6 +192,7 @@ service:checkout level:>=warn "payment declined" -timeout trace_id:4bf92f3577b34
 |---|---|---|
 | `GET /metrics` | `service` | Metric names, types, units and the services reporting them. |
 | `GET /metrics/query` | `name, service, host, container, label.KEY=VALUE, from, to, step, agg, group_by` | Series of `[unix_seconds, value]` points. |
+| `GET /metrics/cardinality` | `limit (≤1000, default 20)` | Active `resources` and `series` against their caps (`active`, `limit`, `overflow`, `rejected`) and `top`: metrics by active series, with new series rejected by a cap. See [Scaling](scaling.md). |
 
 Names starting with `log.` are [log-based metrics](slo.md#log-based-metrics):
 they exist only as 1-minute (and 1-hour) rollups, so raw resolution is never

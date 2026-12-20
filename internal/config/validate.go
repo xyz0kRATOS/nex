@@ -97,6 +97,7 @@ func (c *Config) ValidateServer() error {
 		}
 	}
 	errs = append(errs, s.Prometheus.validate())
+	errs = append(errs, s.Limits.validate(), s.Sampling.validate())
 	if s.Auth.SessionTTL.Std() < 5*time.Minute {
 		errs = append(errs, errors.New("server.auth.session_ttl: must be at least 5m"))
 	}
@@ -150,6 +151,7 @@ func (c *Config) ValidateAgent() error {
 	if p.SpoolMaxBytes < 1<<20 {
 		errs = append(errs, errors.New("agent.pipeline.spool_max_bytes: must be at least 1MiB"))
 	}
+	errs = append(errs, a.Sampling.validate())
 	return errors.Join(errs...)
 }
 

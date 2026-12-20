@@ -109,6 +109,31 @@ server:
     max_points: 11000 # steps per series in a range query
     max_samples: 5000000 # samples loaded + points computed per query
     max_concurrent: 4 # queries evaluated at once; others wait
+  # Flood and cardinality protection (docs/scaling.md).
+  limits:
+    # Per ingest token, per second; 0 = unlimited. Override per token with
+    # `nexctl token update ID --rate logs=500,spans=1000`. Over the limit,
+    # clients get RESOURCE_EXHAUSTED / 429 + Retry-After (the agent spools).
+    logs_per_second: 0
+    spans_per_second: 0
+    points_per_second: 0 # metric data points (histograms included)
+    bytes_per_second: 0B # uncompressed OTLP bytes
+    burst: 10s # a token may send this many seconds of its rate at once
+    # Distinct active resources and metric series. New ones past a cap go to
+    # an overflow resource / an overflow series per metric labelled
+    # otel_metric_overflow="true".
+    max_resources: 10000
+    max_series: 100000
+    max_series_per_metric: 20000
+    active_window: 1h # unseen this long = no longer counted
+    max_attributes: 128 # per log record or span; the rest are dropped
+    max_attribute_value_bytes: 4KiB # longer values are truncated
+  # Head sampling for spans SDKs send straight to the server (agents sample
+  # themselves: agent.sampling). RED metrics and edges stay exact.
+  sampling:
+    enabled: false
+    probability: 0.1 # share of traces stored, by trace-id hash
+    keep_errors: true # also store error spans of unsampled traces
 
 agent:
   server:
@@ -195,3 +220,18 @@ agent:
     batch_max_wait: 2s
     spool_max_bytes: 256MiB # disk buffer while the server is unreachable; oldest data dropped first
   resource: {} # extra attributes on everything this agent sends, e.g. {env: prod}
+  # Tail-based trace sampling (docs/scaling.md). Spans are held per trace for
+  # decision_wait; traces with an error or a slow span are always kept, the
+  # rest with `probability` (same trace-id hash as the server, so agents
+  # agree). RED metrics and edges stay exact: dropped spans still reach the
+  # server as attribute-less stubs that are counted but not stored.
+  sampling:
+    enabled: false
+    probability: 0.1
+    decision_wait: 10s
+    slow_threshold: 1s # 0 = don't keep traces for being slow
+    max_spans: 50000 # buffered spans; past this the oldest traces are decided early
+    services: {}
+    # services:
+    #   payments:
+    #     slow_threshold: 300ms

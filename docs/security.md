@@ -42,6 +42,15 @@ container's view instead.
 - Ingest tokens can only send telemetry and post events; they cannot read.
   On OTLP/gRPC the token is checked from the request headers before the
   message body is read or decompressed.
+- An ingest token can be rate limited (records and bytes per second, globally
+  in `server.limits` or per token with `nexctl token update --rate`), and
+  the number of distinct resources and metric series, attributes per record
+  and attribute value length are capped (`server.limits`). A leaked or
+  misconfigured token can no longer exhaust memory or `meta.db` with a
+  cardinality flood (new series past a cap fold into an overflow series; a
+  rejected miss never touches the database) or monopolise the writer. Quotas
+  are unlimited by default; set them when tokens are given to parties you
+  don't fully trust. See [Scaling](scaling.md).
 - Telemetry stamped more than an hour in the future, or older than the
   signal's retention, is dropped (counted as `ingested.out_of_range` in
   `/api/v1/status`). Storage keeps one file per day, so unbounded timestamps

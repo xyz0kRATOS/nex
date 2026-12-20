@@ -256,6 +256,13 @@ Custom regexes add their own cost; keep them anchored to something specific.
   `nex.agent.items.dropped`.
 - Delivery is at-least-once: a crash between sending and recording success
   can produce a duplicate batch, never a gap.
+- If the server throttles the token (`RESOURCE_EXHAUSTED`, an ingest quota),
+  the batch is spooled and retried with backoff like any other retryable
+  failure.
+- With `agent.sampling.enabled`, traces are tail-sampled before batching:
+  errors and slow traces are always kept, the rest by probability, and spans
+  of dropped traces are sent as small stubs so the server's RED metrics stay
+  exact. See [Scaling](scaling.md).
 
 ## Running it
 

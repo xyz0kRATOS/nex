@@ -115,28 +115,112 @@ func (s *Store) SetKV(ctx context.Context, key, value string) error {
 
 // ------------------------------------------------------------ id caches ---
 
+// ErrCardinality is returned for a new resource or metric series when a
+// cardinality cap (Limits) is reached.
+var ErrCardinality = errors.New("cardinality limit reached")
+
+// Limits caps the distinct active resources and metric series. A zero cap
+// is unlimited. Entries unseen for ActiveWindow leave the cache (and stop
+// counting) at the next FlushMeta.
+type Limits struct {
+	MaxResources       int
+	MaxSeries          int
+	MaxSeriesPerMetric int
+	ActiveWindow       time.Duration
+}
+
+// SetLimits applies cardinality caps. Call before ingesting.
+func (s *Store) SetLimits(l Limits) {
+	s.resources.setLimits(l.MaxResources, 0, l.ActiveWindow)
+	s.series.setLimits(l.MaxSeries, l.MaxSeriesPerMetric, l.ActiveWindow)
+}
+
+type cacheMode uint8
+
+const (
+	modeNormal   cacheMode = iota // subject to the caps
+	modeOverflow                  // an overflow entry: own budget
+	modeForce                     // always admitted (a single fixed entry)
+)
+
 // idCache maps a content hash to a row id, inserting on first sight. Rows are
 // immutable apart from last_seen, which is flushed periodically.
+//
+// The cache is bounded: with caps set it holds at most limit + overflow
+// budget entries, and entries idle for longer than idle are swept. A miss
+// past a cap returns ErrCardinality before touching the database, so a
+// cardinality flood costs a map lookup per item.
 type idCache struct {
 	db    *sql.DB
 	table string
 	mu    sync.Mutex
-	ids   map[int64]int64 // hash -> id
-	seen  map[int64]int64 // id -> last seen (unix nanos), pending flush
+	ids   map[int64]*idEntry // hash -> entry
+	seen  map[int64]int64    // id -> last seen (unix nanos), pending flush
+
+	limit, perName, overflowLimit int
+	idle                          time.Duration
+	normal, overflow              int            // entry counts by kind
+	names                         map[string]int // active normal entries per name
+	rejected                      map[string]int64
+	rejectedTotal                 int64
+}
+
+type idEntry struct {
+	id, last int64
+	name     string
+	mode     cacheMode
 }
 
 func newIDCache(db *sql.DB, table string) *idCache {
-	return &idCache{db: db, table: table, ids: map[int64]int64{}, seen: map[int64]int64{}}
+	return &idCache{
+		db: db, table: table, ids: map[int64]*idEntry{}, seen: map[int64]int64{},
+		names: map[string]int{}, rejected: map[string]int64{},
+	}
+}
+
+func (c *idCache) setLimits(limit, perName int, idle time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.limit, c.perName, c.idle = limit, perName, idle
+	// Overflow entries (one per metric and resource, or per service) get a
+	// tenth of the cap, at least 100.
+	c.overflowLimit = 0
+	if limit > 0 {
+		c.overflowLimit = max(100, limit/10)
+	}
+}
+
+// admitLocked reports whether a new entry may be added.
+func (c *idCache) admitLocked(name string, mode cacheMode) bool {
+	switch mode {
+	case modeForce:
+		return true
+	case modeOverflow:
+		return c.overflowLimit == 0 || c.overflow < c.overflowLimit
+	}
+	if c.limit > 0 && c.normal >= c.limit {
+		return false
+	}
+	return c.perName <= 0 || c.names[name] < c.perName
 }
 
 // get returns the id for hash, calling insert (which must INSERT OR IGNORE the
 // row) on a cache miss.
-func (c *idCache) get(ctx context.Context, hash int64, now int64, insert func(*sql.Tx) error) (int64, error) {
+func (c *idCache) get(ctx context.Context, hash int64, name string, mode cacheMode, now int64, insert func(*sql.Tx) error) (int64, error) {
 	c.mu.Lock()
-	if id, ok := c.ids[hash]; ok {
-		c.seen[id] = now
+	if e, ok := c.ids[hash]; ok {
+		e.last = now
+		c.seen[e.id] = now
 		c.mu.Unlock()
-		return id, nil
+		return e.id, nil
+	}
+	if !c.admitLocked(name, mode) {
+		c.rejectedTotal++
+		if _, ok := c.names[name]; ok || len(c.rejected) < 1000 {
+			c.rejected[name]++
+		}
+		c.mu.Unlock()
+		return 0, ErrCardinality
 	}
 	c.mu.Unlock()
 
@@ -165,10 +249,108 @@ func (c *idCache) get(ctx context.Context, hash int64, now int64, insert func(*s
 		return 0, err
 	}
 	c.mu.Lock()
-	c.ids[hash] = id
+	if _, ok := c.ids[hash]; !ok { // a concurrent miss may have added it
+		c.ids[hash] = &idEntry{id: id, last: now, name: name, mode: mode}
+		if mode == modeNormal {
+			c.normal++
+			c.names[name]++
+		} else {
+			c.overflow++
+		}
+	}
 	c.seen[id] = now
 	c.mu.Unlock()
 	return id, nil
+}
+
+// sweep forgets entries idle for longer than the active window.
+func (c *idCache) sweep(now int64) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.idle <= 0 {
+		return
+	}
+	cutoff := now - c.idle.Nanoseconds()
+	for h, e := range c.ids {
+		if e.last >= cutoff {
+			continue
+		}
+		delete(c.ids, h)
+		if e.mode != modeNormal {
+			c.overflow--
+			continue
+		}
+		c.normal--
+		if c.names[e.name]--; c.names[e.name] <= 0 {
+			delete(c.names, e.name)
+			delete(c.rejected, e.name)
+		}
+	}
+}
+
+// NameCount is the number of active series of one metric.
+type NameCount struct {
+	Name     string `json:"name"`
+	Series   int    `json:"series"`
+	Rejected int64  `json:"rejected"` // new series refused by a cap since start
+}
+
+// CacheStats describes one bounded id cache.
+type CacheStats struct {
+	Active        int   `json:"active"`
+	Limit         int   `json:"limit"` // 0 = unlimited
+	PerNameLimit  int   `json:"per_name_limit,omitempty"`
+	Overflow      int   `json:"overflow"`
+	OverflowLimit int   `json:"overflow_limit"`
+	Rejected      int64 `json:"rejected"`
+}
+
+func (c *idCache) stats() CacheStats {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return CacheStats{
+		Active: c.normal, Limit: c.limit, PerNameLimit: c.perName, Overflow: c.overflow,
+		OverflowLimit: c.overflowLimit, Rejected: c.rejectedTotal,
+	}
+}
+
+// Cardinality reports active resources and series, and the top metric names
+// by active series.
+type Cardinality struct {
+	Resources CacheStats  `json:"resources"`
+	Series    CacheStats  `json:"series"`
+	Top       []NameCount `json:"top"`
+}
+
+// Cardinality returns cache sizes and the top n metrics by active series.
+func (s *Store) Cardinality(n int) Cardinality {
+	out := Cardinality{Resources: s.resources.stats(), Series: s.series.stats()}
+	c := s.series
+	c.mu.Lock()
+	top := make([]NameCount, 0, len(c.names))
+	for name, cnt := range c.names {
+		top = append(top, NameCount{Name: name, Series: cnt, Rejected: c.rejected[name]})
+	}
+	for name, r := range c.rejected {
+		if _, ok := c.names[name]; !ok {
+			top = append(top, NameCount{Name: name, Rejected: r})
+		}
+	}
+	c.mu.Unlock()
+	sort.Slice(top, func(i, j int) bool {
+		if top[i].Series != top[j].Series {
+			return top[i].Series > top[j].Series
+		}
+		if top[i].Rejected != top[j].Rejected {
+			return top[i].Rejected > top[j].Rejected
+		}
+		return top[i].Name < top[j].Name
+	})
+	if n > 0 && len(top) > n {
+		top = top[:n]
+	}
+	out.Top = top
+	return out
 }
 
 // flushSeen writes pending last_seen updates.
@@ -291,7 +473,12 @@ func (s *Store) FlushMeta(ctx context.Context) error {
 			return err
 		}
 	}
-	return errors.Join(s.resources.flushSeen(ctx), s.series.flushSeen(ctx))
+	err := errors.Join(s.resources.flushSeen(ctx), s.series.flushSeen(ctx))
+	// Sweep after flushing so swept entries' last_seen is already persisted.
+	now := nowNanos()
+	s.resources.sweep(now)
+	s.series.sweep(now)
+	return err
 }
 
 // Usage reports bytes on disk per area.

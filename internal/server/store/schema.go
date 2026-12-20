@@ -262,6 +262,12 @@ CREATE TABLE uptime_results (
 	PRIMARY KEY (check_id, ts)
 ) WITHOUT ROWID;
 CREATE INDEX uptime_results_ts ON uptime_results(ts)`,
+	// per-token ingest rate overrides (records or bytes per second):
+	// 0 = the server.limits default, negative = unlimited.
+	`ALTER TABLE api_tokens ADD COLUMN rate_logs INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE api_tokens ADD COLUMN rate_spans INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE api_tokens ADD COLUMN rate_points INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE api_tokens ADD COLUMN rate_bytes INTEGER NOT NULL DEFAULT 0`,
 }
 
 var logsSchema = []string{

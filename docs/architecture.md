@@ -130,9 +130,12 @@ milliseconds; logs and spans are unix nanoseconds.
 ### Ingest path
 
 1. OTLP arrives over gRPC (`:4317`) or HTTP (`/v1/*`); the ingest token is
-   checked (verification cached for 30s).
+   checked (verification cached for 30s) and the request is charged to the
+   token's quota; over quota it gets `RESOURCE_EXHAUSTED` / 429 whole
+   ([Scaling](scaling.md)).
 2. Each resource is hashed and mapped to a cached id in `meta.db`; metric
-   series likewise.
+   series likewise. The id caches are bounded by the cardinality caps: past
+   them, new series fold into an overflow series.
 3. Logs at warning or above are **fingerprinted**: ids, numbers, IPs, quoted
    values and timestamps are masked, so repeats of one error share a signature.
 4. Spans feed the **aggregator**: SERVER/CONSUMER (and root) spans add to
@@ -140,7 +143,8 @@ milliseconds; logs and spans are unix nanoseconds.
    SERVER span it caused becomes an **edge** between the two services; an
    unmatched CLIENT span becomes an edge to its peer (`db.system`,
    `peer.service`, `server.address`) after 30s. Metric points feed per-minute
-   rollups the same way.
+   rollups the same way. Sampled-out spans (agent stubs, or head-sampled on
+   the server) are aggregated here and then not stored, so RED stays exact.
 5. Rows go to the **writer**, the only goroutine that writes telemetry. It
    coalesces batches for up to 200ms into one transaction per partition. If
    its queue is full for 5s, the request gets `RESOURCE_EXHAUSTED` / 429 and

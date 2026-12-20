@@ -48,6 +48,8 @@ type ServerConfig struct {
 	Alerts    AlertsConfig    `yaml:"alerts"`
 	// Prometheus is the Prometheus-compatible query API (docs/grafana.md).
 	Prometheus PrometheusConfig `yaml:"prometheus"`
+	Limits     LimitsConfig     `yaml:"limits"`
+	Sampling   ServerSampling   `yaml:"sampling"`
 }
 
 // AlertsConfig controls custom alert rules, uptime checks and notifications.
@@ -238,6 +240,7 @@ type AgentConfig struct {
 	// Integrations are presets for well-known software (see docs/integrations.md).
 	Integrations []Integration   `yaml:"integrations"`
 	Redaction    RedactionConfig `yaml:"redaction"`
+	Sampling     AgentSampling   `yaml:"sampling"`
 }
 
 // AgentServer is where the agent ships telemetry.
@@ -341,6 +344,8 @@ func Default() Config {
 				Enabled: true, Timeout: Duration(30 * time.Second),
 				MaxSeries: 500, MaxPoints: 11000, MaxSamples: 5000000, MaxConcurrent: 4,
 			},
+			Limits:   defaultLimits(),
+			Sampling: defaultServerSampling(),
 		},
 		Agent: AgentConfig{
 			Server:       AgentServer{Endpoint: "localhost:4317"},
@@ -363,6 +368,7 @@ func Default() Config {
 				BatchMaxWait:  Duration(2 * time.Second),
 				SpoolMaxBytes: 256 << 20,
 			},
+			Sampling: defaultAgentSampling(),
 		},
 	}
 }
