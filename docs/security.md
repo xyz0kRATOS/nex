@@ -74,6 +74,42 @@ container's view instead.
 - The first-start admin password, if generated, appears once in the server
   log. Change it with `nexctl user passwd --email admin@localhost`.
 
+## Single sign-on
+
+Optional OpenID Connect sign-in ([Single sign-on](sso.md)):
+
+- Authorization Code flow with PKCE (`S256`). `state` and `nonce` are 256-bit
+  random values; they and the PKCE verifier travel in a 10-minute,
+  single-use, HttpOnly, SameSite=Lax cookie scoped to `/api/v1/auth/oidc/`,
+  encrypted and authenticated (AES-256-GCM, key in server memory only). A
+  callback without the matching cookie and `state` is refused, so a crafted
+  callback link can't sign a victim into someone else's account.
+- The ID token is verified: RS256/ES256 signature against the provider's
+  JWKS, issuer, audience (`client_id`), expiry and nonce. The issuer must be
+  `https` (except `localhost`).
+- Accounts are keyed by issuer and subject, not email. Linking an SSO
+  identity to an existing local account by email is off by default
+  (`link_by_email`): with a provider that doesn't own the email domain,
+  someone could claim `admin@localhost` or a colleague's address. Even when
+  on, only a verified email links, and only to an account not linked yet.
+- `require_email_verified` (default on) and `allowed_email_domains` limit
+  who gets in; with `auto_create` on and no domain list, anyone the provider
+  authenticates becomes a viewer.
+- With `admin_groups` set, the role follows the provider's groups at every
+  SSO sign-in; demotion takes effect at the user's next sign-in, not for
+  running sessions.
+- After sign-in the browser only goes to a same-origin path (checked on the
+  server; `//host`, `/\host`, control characters, absolute URLs and
+  `/login` are replaced with `/services`).
+- Failures redirect to `/login?error=sso` without saying which check failed;
+  the reason is logged. The callback shares the password login's limit (10 per
+  minute per client address); starting a sign-in is limited to 30 per minute.
+- The client secret (`NEX_OIDC_CLIENT_SECRET`) is redacted from
+  `config print`, never logged and never returned by the API.
+- `password_login: false` turns password sign-in off only while SSO is
+  enabled; recover with `nexctl` from the host
+  ([break glass](sso.md#break-glass)).
+
 ## Prometheus API
 
 - `/prometheus/api/v1/*` is read-only and takes the same read tokens and

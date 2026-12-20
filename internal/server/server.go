@@ -43,6 +43,7 @@ import (
 	"github.com/xyz0kRATOS/nex/internal/server/rum"
 	"github.com/xyz0kRATOS/nex/internal/server/saved"
 	"github.com/xyz0kRATOS/nex/internal/server/slo"
+	"github.com/xyz0kRATOS/nex/internal/server/sso"
 	"github.com/xyz0kRATOS/nex/internal/server/store"
 	"github.com/xyz0kRATOS/nex/internal/server/store/sqlite"
 	"github.com/xyz0kRATOS/nex/internal/server/uptime"
@@ -70,6 +71,14 @@ func Run(ctx context.Context, l config.Loaded, log *slog.Logger) error {
 	proxies, err := config.ParsePrefixes(cfg.HTTP.TrustedProxies)
 	if err != nil {
 		return fmt.Errorf("server.http.trusted_proxies: %w", err)
+	}
+	var ssoProv *sso.Provider
+	if cfg.Auth.OIDC.Enabled {
+		// Single sign-on (docs/sso.md). Discovery waits for the first login,
+		// so a provider that is down doesn't stop the server.
+		if ssoProv, err = sso.New(cfg.Auth.OIDC, cfg.OIDCRedirectURL(), nil); err != nil {
+			return fmt.Errorf("sso: %w", err)
+		}
 	}
 	if err := os.MkdirAll(cfg.DataDir, 0o750); err != nil {
 		return fmt.Errorf("create data dir: %w", err)
@@ -239,6 +248,11 @@ func Run(ctx context.Context, l config.Loaded, log *slog.Logger) error {
 		Retention: cfg.Retention, SessionTTL: cfg.Auth.SessionTTL.Std(), Status: statusFn,
 		Log: log.With("component", "api"), TrustedProxies: proxies,
 		IncidentMgr: incMgr, AI: aiInfo, Summarizer: summarizer, Asker: asker, AIRequestsPerHour: cfg.AI.UserRequestsPerHour,
+	}
+	if ssoProv != nil {
+		apiSrv.SSO, apiSrv.PasswordLoginDisabled = ssoProv, !cfg.Auth.PasswordLoginAllowed()
+		log.Info("single sign-on enabled", "issuer", cfg.Auth.OIDC.Issuer, "redirect_url", ssoProv.RedirectURL(),
+			"password_login", cfg.Auth.PasswordLoginAllowed())
 	}
 	if cfg.RUM.Enabled {
 		// Browser monitoring (docs/browser.md): /v1/rum takes only browser

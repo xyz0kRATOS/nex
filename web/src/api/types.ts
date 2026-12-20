@@ -6,6 +6,12 @@ export interface User {
   role: "admin" | "viewer";
 }
 
+/** Sign-in methods offered on the login page (GET /auth/providers). */
+export interface AuthProviders {
+  password: boolean;
+  oidc?: { name: string; login_url: string };
+}
+
 export interface ServiceSummary {
   name: string;
   namespace?: string;

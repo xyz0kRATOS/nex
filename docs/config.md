@@ -38,6 +38,10 @@ by underscores. Precedence: defaults < file < environment.
 | `agent.server.token` | `NEX_AGENT_SERVER_TOKEN` |
 | `agent.server.token_file` | `NEX_AGENT_SERVER_TOKEN_FILE` |
 | `server.auth.agent_token_file` | `NEX_SERVER_AUTH_AGENT_TOKEN_FILE` |
+| `server.auth.oidc.enabled` | `NEX_SERVER_AUTH_OIDC_ENABLED` |
+| `server.auth.oidc.client_secret` | `NEX_OIDC_CLIENT_SECRET` or `NEX_SERVER_AUTH_OIDC_CLIENT_SECRET` (the latter wins) |
+| `server.auth.oidc.admin_groups` | `NEX_SERVER_AUTH_OIDC_ADMIN_GROUPS` (comma-separated) |
+| `server.auth.oidc.password_login` | `NEX_SERVER_AUTH_OIDC_PASSWORD_LOGIN` |
 | `agent.pipeline.spool_max_bytes` | `NEX_AGENT_PIPELINE_SPOOL_MAX_BYTES` |
 | `server.incidents.enabled` | `NEX_SERVER_INCIDENTS_ENABLED` |
 | `server.incidents.sensitivity` | `NEX_SERVER_INCIDENTS_SENSITIVITY` |
@@ -191,9 +195,33 @@ See [Browser monitoring](browser.md).
 | `server.rum.ip_requests_per_minute` | `120` | Beacons per client address (IPv6 per /64). |
 | `server.rum.max_routes` | `200` | Distinct page routes per token (1–10000); more are recorded as `/(other)`. |
 
+## Single sign-on
+
+Dashboard sign-in through an OpenID Connect provider; off by default. Full
+guide with provider examples: [Single sign-on](sso.md).
+
+| Key | Default | Meaning |
+|---|---|---|
+| `server.auth.oidc.enabled` | `false` | Offer "Sign in with ..." on the login page. |
+| `server.auth.oidc.issuer` | | Provider issuer URL (`https`; `http` only for localhost). |
+| `server.auth.oidc.client_id` | | OAuth client ID. |
+| `server.auth.oidc.client_secret` | | OAuth client secret; prefer `NEX_OIDC_CLIENT_SECRET`. |
+| `server.auth.oidc.redirect_url` | `<server.http.public_url>/api/v1/auth/oidc/callback` | Callback registered with the provider; one of the two is required. |
+| `server.auth.oidc.scopes` | `[openid, email, profile]` | Must include `openid`. |
+| `server.auth.oidc.display_name` | `SSO` | Button label. |
+| `server.auth.oidc.allowed_email_domains` | `[]` | Only these email domains (exact, lower case); empty = any. |
+| `server.auth.oidc.require_email_verified` | `true` | Refuse identities without `email_verified: true`. |
+| `server.auth.oidc.email_claim` | `email` | Claim holding the email. |
+| `server.auth.oidc.groups_claim` | `groups` | Claim listing groups. |
+| `server.auth.oidc.admin_groups` | `[]` | Groups whose members are admins; when set, roles are re-synced at each SSO sign-in. |
+| `server.auth.oidc.default_role` | `viewer` | Role for everyone else (`viewer` or `admin`). |
+| `server.auth.oidc.auto_create` | `true` | Create accounts at first sign-in. |
+| `server.auth.oidc.link_by_email` | `false` | Link an SSO identity to the local account with the same verified email ([why it's off](sso.md#account-linking)). |
+| `server.auth.oidc.password_login` | `true` | `false` refuses email/password sign-in while SSO is enabled ([break glass](sso.md#break-glass)). |
+
 ## Secrets
 
-`server.auth.bootstrap_admin_password`, `server.ai.api_key`, `agent.server.token`,
+`server.auth.bootstrap_admin_password`, `server.auth.oidc.client_secret`, `server.ai.api_key`, `agent.server.token`,
 `agent.collectors.prometheus.targets[].bearer_token`,
 `agent.redaction.hash_salt` and the channel settings `url`, `routing_key`,
 `secret` and `password` under `server.alerts.channels` are secrets.

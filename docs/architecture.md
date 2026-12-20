@@ -68,7 +68,8 @@ internal/
     query/      search syntax and the read-side engine
     api/        REST API, sessions, live tail
     promapi/    Prometheus-compatible query API and PromQL subset (Grafana)
-    auth/       tokens, users, sessions, first-run bootstrap
+    auth/       tokens, users, sessions, first-run bootstrap, SSO account linking
+    sso/        OpenID Connect sign-in: PKCE flow, ID token checks, role policy
     incidents/  detection job, incident grouping and lifecycle, storage
     saved/      saved log searches and custom dashboards
     slo/        SLO definitions, budget and burn-rate evaluation

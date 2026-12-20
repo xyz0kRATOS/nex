@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { errClass, fmtBytes, fmtMs, fmtNum, fmtPct, fmtPctAuto, fmtRate, fmtUnit } from "./format";
 import { apiRange, durationMs, parseRange, resolveRange, stepFor } from "./time";
 import { alignSeries } from "../components/chartData";
-import { safeRedirect } from "./redirect";
+import { safeRedirect, ssoLoginHref } from "./redirect";
 
 describe("format", () => {
   it("formats latencies", () => {
@@ -91,5 +91,13 @@ describe("safeRedirect", () => {
   it("never redirects back to the login page", () => {
     expect(safeRedirect("/login")).toBe("/services");
     expect(safeRedirect("/login?redirect=%2Flogin")).toBe("/services");
+  });
+  it("builds the single sign-on link with a safe next", () => {
+    expect(ssoLoginHref("/api/v1/auth/oidc/login", "/logs?q=a b")).toBe(
+      "/api/v1/auth/oidc/login?next=%2Flogs%3Fq%3Da%2520b",
+    );
+    expect(ssoLoginHref("/api/v1/auth/oidc/login", "//evil.example")).toBe(
+      "/api/v1/auth/oidc/login?next=%2Fservices",
+    );
   });
 });

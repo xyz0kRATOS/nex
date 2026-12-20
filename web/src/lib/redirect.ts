@@ -22,3 +22,11 @@ export function safeRedirect(target: unknown): string {
   if (u.pathname === "/login" || u.pathname.startsWith("/login/")) return fallback;
   return u.pathname + u.search + u.hash;
 }
+
+/**
+ * The link that starts single sign-on, carrying where to land afterwards.
+ * The server validates `next` again; this keeps the link itself clean.
+ */
+export function ssoLoginHref(loginUrl: string, target: unknown): string {
+  return `${loginUrl}?next=${encodeURIComponent(safeRedirect(target))}`;
+}

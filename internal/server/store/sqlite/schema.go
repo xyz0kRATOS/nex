@@ -272,6 +272,12 @@ ALTER TABLE api_tokens ADD COLUMN rate_bytes INTEGER NOT NULL DEFAULT 0`,
 	// empty = any) and the service its data is recorded under.
 	`ALTER TABLE api_tokens ADD COLUMN allowed_origins TEXT NOT NULL DEFAULT '';
 ALTER TABLE api_tokens ADD COLUMN browser_service TEXT NOT NULL DEFAULT ''`,
+	// single sign-on (docs/sso.md): how an account was created ('local' or
+	// 'oidc') and the OIDC identity linked to it ("<issuer> <sub>", empty =
+	// none). SSO-only accounts have an empty password_hash.
+	`ALTER TABLE users ADD COLUMN auth_source TEXT NOT NULL DEFAULT 'local';
+ALTER TABLE users ADD COLUMN oidc_subject TEXT NOT NULL DEFAULT '';
+CREATE UNIQUE INDEX users_oidc_subject ON users(oidc_subject) WHERE oidc_subject != ''`,
 }
 
 var logsSchema = []string{
