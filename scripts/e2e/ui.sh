@@ -23,7 +23,7 @@ SHOTS=${SHOTS:-$ROOT/.e2e-shots}
 HOST_SHOTS=$(mkdir -p "$SHOTS" && cd "$SHOTS" && (pwd -W 2>/dev/null || pwd))
 WARMUP=${WARMUP:-240}
 
-export NEX_VERSION=e2e NEX_ADMIN_PASSWORD=$PASSWORD DEMO_RPS=${DEMO_RPS:-5}
+export NEX_VERSION=ui-e2e NEX_ADMIN_PASSWORD=$PASSWORD DEMO_RPS=${DEMO_RPS:-5}
 OVERRIDE=$(mktemp)
 cat >"$OVERRIDE" <<EOF
 services:
@@ -31,12 +31,12 @@ services:
     ports: !override
       - "127.0.0.1:$PORT:8080"
   payments:
-    image: nex-demo:e2e
+    image: nex-demo:ui-e2e
     ports: !override
       - "127.0.0.1:$FAULT_PORT:8080"
-  gateway: { image: "nex-demo:e2e" }
-  checkout: { image: "nex-demo:e2e" }
-  loadgen: { image: "nex-demo:e2e" }
+  gateway: { image: "nex-demo:ui-e2e" }
+  checkout: { image: "nex-demo:ui-e2e" }
+  loadgen: { image: "nex-demo:ui-e2e" }
   hook:
     profiles: [demo]
     image: mendhak/http-https-echo:35

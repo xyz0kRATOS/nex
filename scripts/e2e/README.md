@@ -67,7 +67,9 @@ errors, fetch/XHR spans with scrubbed URLs, and no query strings.
 
 ## Dashboard walkthrough: `ui.sh`
 
-Starts the compose stack with the demo profile as compose project `nexui`
+Builds the images as `ghcr.io/xyz0kratos/nex-*:ui-e2e` and `nex-demo:ui-e2e`
+(apart from the other scripts' `:e2e` images), starts the compose stack with
+the demo profile as compose project `nexui`
 (server on `127.0.0.1:18080`, the payments fault endpoint on `127.0.0.1:18082`,
 nothing on the default ports) plus a webhook receiver
 (`mendhak/http-https-echo`), waits for traffic, injects a 40% error rate into
