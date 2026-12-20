@@ -14,7 +14,7 @@ import (
 	"github.com/xyz0kRATOS/nex/internal/config"
 	"github.com/xyz0kRATOS/nex/internal/server/alerts"
 	"github.com/xyz0kRATOS/nex/internal/server/alerts/notify"
-	"github.com/xyz0kRATOS/nex/internal/server/store"
+	"github.com/xyz0kRATOS/nex/internal/server/store/sqlite"
 )
 
 var t0 = time.Date(2026, 3, 2, 10, 0, 0, 0, time.UTC)
@@ -200,7 +200,7 @@ func (f *fakeNotifier) list() []notify.Event {
 
 func newService(t *testing.T) (*Service, *fakeNotifier) {
 	t.Helper()
-	st, err := store.Open(context.Background(), t.TempDir())
+	st, err := sqlite.Open(context.Background(), t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1,4 +1,4 @@
-package store
+package sqlite
 
 import (
 	"context"
@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/xyz0kRATOS/nex/internal/server/store"
 )
 
 func openTest(t *testing.T) *Store {
@@ -20,9 +22,9 @@ func openTest(t *testing.T) *Store {
 	return s
 }
 
-func runWriter(t *testing.T, s *Store) (*Writer, func()) {
+func runWriter(t *testing.T, s *Store) (*store.Writer, func()) {
 	t.Helper()
-	w := NewWriter(s, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	w := store.NewWriter(s, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	w.FlushEvery = 10 * time.Millisecond
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
@@ -33,11 +35,11 @@ func runWriter(t *testing.T, s *Store) (*Writer, func()) {
 func TestWritePartitionsAndQuery(t *testing.T) {
 	s := openTest(t)
 	ctx := context.Background()
-	rid, err := s.ResourceID(ctx, Resource{Service: "api", Attrs: map[string]string{"service.name": "api"}})
+	rid, err := s.ResourceID(ctx, store.Resource{Service: "api", Attrs: map[string]string{"service.name": "api"}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	rid2, _ := s.ResourceID(ctx, Resource{Service: "api", Attrs: map[string]string{"service.name": "api"}})
+	rid2, _ := s.ResourceID(ctx, store.Resource{Service: "api", Attrs: map[string]string{"service.name": "api"}})
 	if rid != rid2 {
 		t.Fatalf("resource id not stable: %d vs %d", rid, rid2)
 	}
@@ -46,23 +48,23 @@ func TestWritePartitionsAndQuery(t *testing.T) {
 	day2 := day1.Add(2 * time.Minute)
 	w, stop := runWriter(t, s)
 	trace := []byte("0123456789abcdef")
-	err = w.Submit(ctx, &Batch{
-		Logs: []LogRow{
+	err = w.Submit(ctx, &store.Batch{
+		Logs: []store.LogRow{
 			{TS: day1.UnixNano(), Observed: day1.UnixNano(), ResourceID: rid, Service: "api", Sev: 17, SevText: "ERROR", Body: "payment gateway timeout after 30s", FP: 1, TraceID: trace},
 			{TS: day2.UnixNano(), Observed: day2.UnixNano(), ResourceID: rid, Service: "api", Sev: 9, SevText: "INFO", Body: "request served", FP: 2},
 		},
-		Spans: []SpanRow{
+		Spans: []store.SpanRow{
 			{TraceID: trace, SpanID: []byte("span0001"), Service: "api", Name: "GET /pay", Kind: 2, Start: day1.UnixNano(), Dur: 5e6, ResourceID: rid},
 			{TraceID: trace, SpanID: []byte("span0002"), ParentSpanID: []byte("span0001"), Service: "payments", Name: "charge", Kind: 2, Start: day1.UnixNano() + 1e6, Dur: 3e6, Status: 2, ResourceID: rid},
 		},
-		Traces: []TraceRow{{TraceID: trace, Start: day1.UnixNano(), End: day1.UnixNano() + 5e6, RootService: "api", RootName: "GET /pay", Spans: 1}},
-		Points: []PointRow{{SeriesID: 1, TS: day1.UnixMilli(), Value: 0.5}, {SeriesID: 1, TS: day2.UnixMilli(), Value: 0.7}},
+		Traces: []store.TraceRow{{TraceID: trace, Start: day1.UnixNano(), End: day1.UnixNano() + 5e6, RootService: "api", RootName: "GET /pay", Spans: 1}},
+		Points: []store.PointRow{{SeriesID: 1, TS: day1.UnixMilli(), Value: 0.5}, {SeriesID: 1, TS: day2.UnixMilli(), Value: 0.7}},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	// A second summary for the same trace (spans from another service arriving later).
-	_ = w.Submit(ctx, &Batch{Traces: []TraceRow{{TraceID: trace, Start: day1.UnixNano() + 1e6, End: day1.UnixNano() + 9e6, Spans: 1, Errors: 1}}})
+	_ = w.Submit(ctx, &store.Batch{Traces: []store.TraceRow{{TraceID: trace, Start: day1.UnixNano() + 1e6, End: day1.UnixNano() + 9e6, Spans: 1, Errors: 1}}})
 	stop()
 
 	if n := len(s.Logs.Keys(day1.Add(-time.Hour), day2.Add(time.Hour))); n != 2 {
@@ -137,10 +139,10 @@ func TestDropAndReopen(t *testing.T) {
 func TestSeriesIDAndFlushMeta(t *testing.T) {
 	s := openTest(t)
 	ctx := context.Background()
-	a, _ := s.SeriesID(ctx, Series{Name: "cpu", Type: MetricGauge, ResourceID: 1, Labels: map[string]string{"mode": "user"}})
-	b, _ := s.SeriesID(ctx, Series{Name: "cpu", Type: MetricGauge, ResourceID: 1, Labels: map[string]string{"mode": "system"}})
-	c, _ := s.SeriesID(ctx, Series{Name: "cpu", Type: MetricGauge, ResourceID: 2, Labels: map[string]string{"mode": "user"}})
-	a2, _ := s.SeriesID(ctx, Series{Name: "cpu", Type: MetricGauge, ResourceID: 1, Labels: map[string]string{"mode": "user"}})
+	a, _ := s.SeriesID(ctx, store.Series{Name: "cpu", Type: store.MetricGauge, ResourceID: 1, Labels: map[string]string{"mode": "user"}})
+	b, _ := s.SeriesID(ctx, store.Series{Name: "cpu", Type: store.MetricGauge, ResourceID: 1, Labels: map[string]string{"mode": "system"}})
+	c, _ := s.SeriesID(ctx, store.Series{Name: "cpu", Type: store.MetricGauge, ResourceID: 2, Labels: map[string]string{"mode": "user"}})
+	a2, _ := s.SeriesID(ctx, store.Series{Name: "cpu", Type: store.MetricGauge, ResourceID: 1, Labels: map[string]string{"mode": "user"}})
 	if a == b || a == c || a != a2 {
 		t.Fatalf("series ids: %d %d %d %d", a, b, c, a2)
 	}

@@ -99,14 +99,15 @@ func (e *entry) matchesName(ms []*matcher) bool {
 
 // redFamily is a synthetic metric family over a RED rollup table.
 type redFamily struct {
-	table, colA, colB string // service_red: service, operation
-	prefix            string // nex_ or nex_edge_
-	help              string
+	table      store.REDTable
+	colA, colB string // label names of the two keys: service, operation
+	prefix     string // nex_ or nex_edge_
+	help       string
 }
 
 var (
-	redService = &redFamily{table: "service_red", colA: "service", colB: "operation", prefix: "nex_", help: "requests handled by a service operation (from SERVER/CONSUMER spans)"}
-	redEdge    = &redFamily{table: "service_edges", colA: "parent", colB: "child", prefix: "nex_edge_", help: "calls from one service to another (from CLIENT spans)"}
+	redService = &redFamily{table: store.REDServices, colA: "service", colB: "operation", prefix: "nex_", help: "requests handled by a service operation (from SERVER/CONSUMER spans)"}
+	redEdge    = &redFamily{table: store.REDEdges, colA: "parent", colB: "child", prefix: "nex_edge_", help: "calls from one service to another (from CLIENT spans)"}
 )
 
 // redBuckets are the latency bucket bounds (seconds) of the synthetic
@@ -143,17 +144,16 @@ type catalog struct {
 
 const catalogTTL = 30 * time.Second
 
-func (c *catalog) get(ctx context.Context, s *store.Store, now time.Time) ([]*entry, error) {
+func (c *catalog) get(ctx context.Context, s store.MetricReader, now time.Time) ([]*entry, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.entries != nil && now.Sub(c.built) < catalogTTL {
 		return c.entries, nil
 	}
-	rs, err := s.Meta.QueryContext(ctx, "SELECT name, type, max(monotonic), max(unit) FROM metric_series GROUP BY name, type ORDER BY name")
+	fams, err := s.MetricCatalog(ctx)
 	if err != nil {
 		return nil, err
 	}
-	defer rs.Close()
 	byProm := map[string]*entry{}
 	add := func(e *entry, otel string) {
 		if cur, ok := byProm[e.prom]; ok {
@@ -165,13 +165,8 @@ func (c *catalog) get(ctx context.Context, s *store.Store, now time.Time) ([]*en
 		e.otel = []string{otel}
 		byProm[e.prom] = e
 	}
-	for rs.Next() {
-		var name, unit string
-		var typ int
-		var mono bool
-		if err := rs.Scan(&name, &typ, &mono, &unit); err != nil {
-			return nil, err
-		}
+	for _, fam := range fams {
+		name, unit, typ, mono := fam.Name, fam.Unit, fam.Type, fam.Monotonic
 		p := promName(name)
 		rollupOnly := strings.HasPrefix(name, "log.")
 		switch typ {
@@ -188,9 +183,6 @@ func (c *catalog) get(ctx context.Context, s *store.Store, now time.Time) ([]*en
 		default:
 			add(&entry{prom: p, kind: kindPlain, family: p, typ: "gauge", unit: unit, rollupOnly: rollupOnly}, name)
 		}
-	}
-	if err := rs.Err(); err != nil {
-		return nil, err
 	}
 	// Synthetic RED names take precedence over a stored metric that happens
 	// to sanitize to the same name.

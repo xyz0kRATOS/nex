@@ -30,6 +30,7 @@ import (
 	"github.com/xyz0kRATOS/nex/internal/server/auth"
 	"github.com/xyz0kRATOS/nex/internal/server/ingest"
 	"github.com/xyz0kRATOS/nex/internal/server/store"
+	"github.com/xyz0kRATOS/nex/internal/server/store/sqlite"
 )
 
 type quotaHarness struct {
@@ -43,7 +44,7 @@ type quotaHarness struct {
 func startQuotaHarness(t *testing.T) *quotaHarness {
 	t.Helper()
 	ctx := context.Background()
-	st, err := store.Open(ctx, t.TempDir())
+	st, err := sqlite.Open(ctx, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1,7 +1,9 @@
-// Package store is nex-server's storage layer: embedded SQLite (pure Go,
-// modernc.org/sqlite) split into time-partitioned files so retention is a
-// file delete instead of a DELETE + VACUUM that would stall ingest on a small
-// machine.
+// Package sqlite is nex-server's SQLite storage backend: it implements
+// store.TelemetryStore on embedded SQLite (pure Go, modernc.org/sqlite)
+// split into time-partitioned files, so retention is a file delete instead
+// of a DELETE + VACUUM that would stall ingest on a small machine. meta.db
+// also holds the control-plane tables that other packages reach through
+// Store.Meta.
 //
 //	<data_dir>/meta.db                 resources, services, series, tokens, users, events, fingerprints
 //	<data_dir>/logs/logs-YYYYMMDD.db   log records + FTS5 index
@@ -10,8 +12,9 @@
 //	<data_dir>/rollup1m/rollup1m-YYYYMMDD.db  1-minute metric rollups, RED and edge totals
 //	<data_dir>/rollup1h/rollup1h-YYYYMM.db    1-hour rollups
 //
-// All writes go through one Writer goroutine; reads run concurrently (WAL).
-package store
+// All telemetry writes come from one store.Writer goroutine (Write, one
+// transaction per partition); reads run concurrently (WAL).
+package sqlite
 
 import (
 	"context"

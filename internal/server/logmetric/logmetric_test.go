@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/xyz0kRATOS/nex/internal/server/store"
+	"github.com/xyz0kRATOS/nex/internal/server/store/sqlite"
 )
 
 type point struct {
@@ -39,7 +40,7 @@ func (f *fakeSeries) SeriesID(_ context.Context, sr store.Series) (int64, error)
 
 func newReg(t *testing.T) (*Registry, *fakeCounter, *fakeSeries) {
 	t.Helper()
-	s, err := store.Open(context.Background(), t.TempDir())
+	s, err := sqlite.Open(context.Background(), t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}

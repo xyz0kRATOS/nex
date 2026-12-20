@@ -41,6 +41,7 @@ type ServerConfig struct {
 	HTTP      HTTPConfig      `yaml:"http"`
 	OTLP      ServerOTLP      `yaml:"otlp"`
 	DataDir   string          `yaml:"data_dir"`
+	Storage   StorageConfig   `yaml:"storage"`
 	Retention RetentionConfig `yaml:"retention"`
 	Auth      AuthConfig      `yaml:"auth"`
 	Incidents IncidentsConfig `yaml:"incidents"`
@@ -52,6 +53,16 @@ type ServerConfig struct {
 	Sampling   ServerSampling   `yaml:"sampling"`
 	RUM        RUMConfig        `yaml:"rum"`
 }
+
+// StorageConfig selects the telemetry storage backend (docs/storage-backends.md).
+type StorageConfig struct {
+	// Backend stores logs, traces, metrics and rollups. Only "sqlite" (files
+	// under data_dir) is implemented.
+	Backend string `yaml:"backend"`
+}
+
+// StorageSQLite is the embedded SQLite storage backend (the only one).
+const StorageSQLite = "sqlite"
 
 // RUMConfig controls browser monitoring ingest (POST /v1/rum, docs/browser.md).
 type RUMConfig struct {
@@ -335,6 +346,7 @@ func Default() Config {
 			HTTP:    HTTPConfig{Listen: ":8080"},
 			OTLP:    ServerOTLP{GRPCListen: ":4317"},
 			DataDir: platformDir("/var/lib/nex", "server"),
+			Storage: StorageConfig{Backend: StorageSQLite},
 			Retention: RetentionConfig{
 				Logs:       Duration(7 * day),
 				Traces:     Duration(3 * day),

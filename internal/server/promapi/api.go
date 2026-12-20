@@ -70,7 +70,7 @@ type Handler struct {
 }
 
 // New returns a handler reading s.
-func New(s *store.Store, a *auth.Auth, ret Retention, lim Limits, log *slog.Logger) *Handler {
+func New(s store.TelemetryStore, a *auth.Auth, ret Retention, lim Limits, log *slog.Logger) *Handler {
 	sq := newStoreQuerier(s, ret)
 	return newHandler(sq, sq, a, lim, log)
 }

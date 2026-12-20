@@ -2,13 +2,12 @@ package query
 
 import (
 	"context"
-	"database/sql"
 	"encoding/hex"
-	"encoding/json"
 	"sort"
 	"strings"
 	"time"
 
+	"github.com/xyz0kRATOS/nex/internal/server/store"
 	"github.com/xyz0kRATOS/nex/internal/sketch"
 )
 
@@ -86,21 +85,7 @@ type BrowserResult struct {
 
 // BrowserServices lists services that received browser monitoring data.
 func (e *Engine) BrowserServices(ctx context.Context) ([]string, error) {
-	rs, err := e.s.Meta.QueryContext(ctx, `SELECT DISTINCT service FROM resources WHERE attrs LIKE ? ORDER BY service`,
-		`%"telemetry.sdk.name":"`+browserSDK+`"%`)
-	if err != nil {
-		return nil, err
-	}
-	defer rs.Close()
-	out := []string{}
-	for rs.Next() {
-		var s string
-		if err := rs.Scan(&s); err != nil {
-			return nil, err
-		}
-		out = append(out, s)
-	}
-	return out, rs.Err()
+	return e.s.ServicesWithResourceAttr(ctx, "telemetry.sdk.name", browserSDK)
 }
 
 // Browser returns the browser overview for service (the first browser
@@ -143,7 +128,7 @@ func (e *Engine) browserPages(ctx context.Context, service string, from, to time
 	}
 	byRoute := map[string]*acc{}
 	all := &acc{sk: sketch.New()}
-	err := e.redRows(ctx, "service_red", "service = ?", []any{service}, from, to, normalizeStep(from, to, 0),
+	err := e.redRows(ctx, store.REDServices, redFilter{a: &service}, from, to, normalizeStep(from, to, 0),
 		func(_ int64, _, op string, calls, errs uint64, sk *sketch.Sketch) {
 			a := byRoute[op]
 			if a == nil {
@@ -187,35 +172,24 @@ func (e *Engine) browserPages(ctx context.Context, service string, from, to time
 // browserVitals computes p75 per vital and route from raw metric points.
 func (e *Engine) browserVitals(ctx context.Context, service string, from, to time.Time) ([]RouteVitals, error) {
 	type seriesRef struct{ vital, route string }
-	refs := map[int64]seriesRef{}
-	rs, err := e.s.Meta.QueryContext(ctx, `SELECT id, name, labels FROM metric_series WHERE service = ? AND name LIKE 'browser.web\_vital.%' ESCAPE '\'`, service)
+	names := make([]string, 0, len(vitalNames))
+	for n := range vitalNames {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	found, err := e.s.FindSeries(ctx, store.SeriesFilter{Names: names, Service: service})
 	if err != nil {
 		return nil, err
 	}
-	for rs.Next() {
-		var id int64
-		var name, labels string
-		if err := rs.Scan(&id, &name, &labels); err != nil {
-			rs.Close()
-			return nil, err
-		}
-		v, ok := vitalNames[name]
-		if !ok {
-			continue
-		}
-		var l map[string]string
-		_ = json.Unmarshal([]byte(labels), &l)
-		refs[id] = seriesRef{v, l["route"]}
-	}
-	rs.Close()
-	if err := rs.Err(); err != nil {
-		return nil, err
+	refs := map[int64]seriesRef{}
+	for _, si := range found {
+		refs[si.ID] = seriesRef{vitalNames[si.Name], si.Labels["route"]}
 	}
 	out := []RouteVitals{}
 	if len(refs) == 0 {
 		return out, nil
 	}
-	ids := make([]any, 0, len(refs))
+	ids := make([]int64, 0, len(refs))
 	for id := range refs {
 		ids = append(ids, id)
 	}
@@ -229,32 +203,14 @@ func (e *Engine) browserVitals(ctx context.Context, service string, from, to tim
 		}
 		s.Add(v)
 	}
-	q := `SELECT series_id, value FROM points WHERE series_id IN (` + placeholders(len(ids)) + `) AND ts >= ? AND ts < ?`
-	args := make([]any, 0, len(ids)+2)
-	args = append(args, ids...)
-	args = append(args, from.UnixMilli(), to.UnixMilli())
-	for _, k := range e.s.Metrics.Keys(from, to) {
-		err := withPartition(ctx, e.s.Metrics, k, func(db *sql.DB) error {
-			rs, err := db.QueryContext(ctx, q, args...)
-			if err != nil {
-				return err
-			}
-			defer rs.Close()
-			for rs.Next() {
-				var id int64
-				var v float64
-				if err := rs.Scan(&id, &v); err != nil {
-					return err
-				}
-				ref := refs[id]
-				add(key{ref.route, ref.vital}, v)
-				add(key{"", ref.vital}, v)
-			}
-			return rs.Err()
-		})
-		if err != nil {
-			return nil, err
-		}
+	err = e.s.ScanPoints(ctx, store.PointQuery{SeriesIDs: ids, From: from.UnixMilli(), To: to.UnixMilli()}, func(p store.PointRow) error {
+		ref := refs[p.SeriesID]
+		add(key{ref.route, ref.vital}, p.Value)
+		add(key{"", ref.vital}, p.Value)
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
 	byRoute := map[string]*RouteVitals{}
 	samples := map[string]uint64{}
@@ -286,55 +242,26 @@ func (e *Engine) browserVitals(ctx context.Context, service string, from, to tim
 // views from the raw page view spans.
 func (e *Engine) browserSpans(ctx context.Context, service string, from, to time.Time, res *BrowserResult) error {
 	counts := [3]map[string]int64{{}, {}, {}}
-	var slow []PageView
 	const limit = 20
-	for _, k := range e.s.Spans.Keys(from, to) {
-		err := withPartition(ctx, e.s.Spans, k, func(db *sql.DB) error {
-			rs, err := db.QueryContext(ctx, `SELECT coalesce(json_extract(attrs, '$."browser.name"'), ''),
-				coalesce(json_extract(attrs, '$."os.name"'), ''), coalesce(json_extract(attrs, '$."device.type"'), ''), count(*)
-				FROM spans WHERE service = ? AND kind = 1 AND start >= ? AND start < ? GROUP BY 1, 2, 3`,
-				service, from.UnixNano(), to.UnixNano())
-			if err != nil {
-				return err
-			}
-			for rs.Next() {
-				var b, o, d string
-				var n int64
-				if err := rs.Scan(&b, &o, &d, &n); err != nil {
-					rs.Close()
-					return err
-				}
-				counts[0][b] += n
-				counts[1][o] += n
-				counts[2][d] += n
-			}
-			rs.Close()
-			if err := rs.Err(); err != nil {
-				return err
-			}
-			rs, err = db.QueryContext(ctx, `SELECT s.trace_id, s.name, s.start, s.dur, coalesce(json_extract(s.attrs, '$."browser.name"'), ''),
-				EXISTS (SELECT 1 FROM spans b WHERE b.trace_id = s.trace_id AND b.service <> s.service)
-				FROM spans s WHERE s.service = ? AND s.kind = 1 AND s.start >= ? AND s.start < ? ORDER BY s.dur DESC LIMIT ?`,
-				service, from.UnixNano(), to.UnixNano(), limit)
-			if err != nil {
-				return err
-			}
-			defer rs.Close()
-			for rs.Next() {
-				var id []byte
-				var pv PageView
-				var start, dur int64
-				if err := rs.Scan(&id, &pv.Route, &start, &dur, &pv.Browser, &pv.Linked); err != nil {
-					return err
-				}
-				pv.TraceID, pv.Start, pv.DurationMs = hex.EncodeToString(id), time.Unix(0, start).UTC(), float64(dur)/1e6
-				slow = append(slow, pv)
-			}
-			return rs.Err()
+	q := store.SpanQuery{Service: service, Kind: 1, From: from, To: to, Keys: []string{"browser.name", "os.name", "device.type"}, AttrKey: "browser.name", Limit: limit}
+	err := e.s.SpanAttrCounts(ctx, q, func(v []string, n int64) {
+		counts[0][v[0]] += n
+		counts[1][v[1]] += n
+		counts[2][v[2]] += n
+	})
+	if err != nil {
+		return err
+	}
+	rows, err := e.s.SlowestSpans(ctx, q)
+	if err != nil {
+		return err
+	}
+	var slow []PageView
+	for _, r := range rows {
+		slow = append(slow, PageView{
+			TraceID: hex.EncodeToString(r.TraceID), Route: r.Name, Start: time.Unix(0, r.Start).UTC(), DurationMs: float64(r.Dur) / 1e6,
+			Browser: r.Attr, Linked: r.Linked,
 		})
-		if err != nil {
-			return err
-		}
 	}
 	sort.Slice(slow, func(i, j int) bool { return slow[i].DurationMs > slow[j].DurationMs })
 	res.Slowest = slow[:min(len(slow), limit)]

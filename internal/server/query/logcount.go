@@ -2,10 +2,8 @@ package query
 
 import (
 	"context"
-	"database/sql"
 	"fmt"
 	"sort"
-	"strings"
 	"time"
 )
 
@@ -21,43 +19,16 @@ func (e *Engine) LogCount(ctx context.Context, f Filter, from, to time.Time, ste
 		return nil, 0, fmt.Errorf("log counts cover at most %s; define a log-based metric for longer ranges", MaxLogCountRange)
 	}
 	step = normalizeStep(from, to, step)
-	var resIDs []int64
-	if len(f.Hosts)+len(f.Containers) > 0 {
-		ids, err := e.ResourceIDs(ctx, f.Hosts, f.Containers)
-		if err != nil {
-			return nil, 0, err
-		}
-		if len(ids) == 0 {
-			return emptyBuckets(from, to, step, nil), step.Seconds(), nil
-		}
-		resIDs = ids
+	lf, err := e.logFilter(ctx, f)
+	if err != nil {
+		return nil, 0, err
 	}
-	w, a := logWhere(f, resIDs)
-	where := append([]string{"l.ts >= ?", "l.ts < ?"}, w...)
-	stepNs := step.Nanoseconds()
-	args := append([]any{stepNs, from.UnixNano(), to.UnixNano()}, a...)
-	sqlText := `SELECT l.ts / ? AS b, count(*) FROM logs l WHERE ` + strings.Join(where, " AND ") + ` GROUP BY b`
-	counts := map[int64]float64{}
-	for _, k := range e.s.Logs.Keys(from, to) {
-		err := withPartition(ctx, e.s.Logs, k, func(db *sql.DB) error {
-			rs, err := db.QueryContext(ctx, sqlText, args...)
-			if err != nil {
-				return err
-			}
-			defer rs.Close()
-			for rs.Next() {
-				var b int64
-				var n float64
-				if err := rs.Scan(&b, &n); err != nil {
-					return err
-				}
-				counts[b*int64(step.Seconds())] += n
-			}
-			return rs.Err()
-		})
-		if err != nil {
-			return nil, 0, err
-		}
+	if lf.ResourceIDs != nil && len(lf.ResourceIDs) == 0 {
+		return emptyBuckets(from, to, step, nil), step.Seconds(), nil
+	}
+	counts, err := e.s.LogHistogram(ctx, lf, from, to, step)
+	if err != nil {
+		return nil, 0, err
 	}
 	return emptyBuckets(from, to, step, counts), step.Seconds(), nil
 }

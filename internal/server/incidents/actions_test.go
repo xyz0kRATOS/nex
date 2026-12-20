@@ -13,18 +13,18 @@ import (
 	"github.com/xyz0kRATOS/nex/internal/config"
 	"github.com/xyz0kRATOS/nex/internal/detect"
 	"github.com/xyz0kRATOS/nex/internal/server/query"
-	"github.com/xyz0kRATOS/nex/internal/server/store"
+	"github.com/xyz0kRATOS/nex/internal/server/store/sqlite"
 )
 
 func testManager(t *testing.T, sum Summarizer) (*Manager, *Incident) {
 	t.Helper()
 	ctx := context.Background()
-	s, err := store.Open(ctx, t.TempDir())
+	s, err := sqlite.Open(ctx, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = s.Close() })
-	m := NewManager(s, query.NewEngine(s), config.Default().Server.Incidents, sum, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	m := NewManager(s.Meta, s, query.NewEngine(s), config.Default().Server.Incidents, sum, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	m.now = func() time.Time { return time.Unix(m0+600, 0) }
 	inc := &Incident{
 		Status: StatusOpen, Severity: SeverityWarning, Title: "Errors rose in pay",

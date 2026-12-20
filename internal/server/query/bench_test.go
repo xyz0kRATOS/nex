@@ -14,6 +14,7 @@ import (
 	"github.com/xyz0kRATOS/nex/internal/server/ingest"
 	"github.com/xyz0kRATOS/nex/internal/server/query"
 	"github.com/xyz0kRATOS/nex/internal/server/store"
+	"github.com/xyz0kRATOS/nex/internal/server/store/sqlite"
 )
 
 // Query benchmarks over a store holding two days of synthetic telemetry
@@ -64,7 +65,7 @@ func buildBenchStore() error {
 		return err
 	}
 	benchDir = dir
-	s, err := store.Open(ctx, dir)
+	s, err := sqlite.Open(ctx, dir)
 	if err != nil {
 		return err
 	}
@@ -73,6 +74,7 @@ func buildBenchStore() error {
 	wctx, stop := context.WithCancel(ctx)
 	done := make(chan struct{})
 	go func() { w.Run(wctx); close(done) }()
+	defer func() { stop(); <-done }()
 	agg := ingest.NewAggregator(s)
 
 	now := time.Now().Truncate(time.Minute)
@@ -141,8 +143,6 @@ func buildBenchStore() error {
 	if err := agg.Flush(ctx, true); err != nil {
 		return err
 	}
-	stop()
-	<-done
 	benchEng = query.NewEngine(s)
 	return nil
 }

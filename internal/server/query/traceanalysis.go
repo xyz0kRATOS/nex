@@ -2,13 +2,13 @@ package query
 
 import (
 	"context"
-	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"sort"
 	"time"
 
 	"github.com/xyz0kRATOS/nex/internal/analysis"
+	"github.com/xyz0kRATOS/nex/internal/server/store"
 	"github.com/xyz0kRATOS/nex/internal/sketch"
 )
 
@@ -63,35 +63,9 @@ func (e *Engine) ErrorOrigins(ctx context.Context, service string, from, to time
 	res := ErrorOriginsResult{Service: service, Origins: []ErrorOrigin{}}
 
 	// 1. Failing spans of the service, newest first, one per trace.
-	var ids [][]byte
-	seen := map[string]bool{}
-	for _, k := range e.s.Spans.Keys(from, to) {
-		if len(ids) >= maxTraces {
-			break
-		}
-		err := withPartition(ctx, e.s.Spans, k, func(db *sql.DB) error {
-			rs, err := db.QueryContext(ctx, `SELECT trace_id FROM spans
-				WHERE service = ? AND start >= ? AND start < ? AND (status = 2 OR (http_status >= 500 AND kind IN (2, 3)))
-				ORDER BY start DESC LIMIT ?`, service, from.UnixNano(), to.UnixNano(), maxTraces*3)
-			if err != nil {
-				return err
-			}
-			defer rs.Close()
-			for rs.Next() && len(ids) < maxTraces {
-				var id []byte
-				if err := rs.Scan(&id); err != nil {
-					return err
-				}
-				if !seen[string(id)] {
-					seen[string(id)] = true
-					ids = append(ids, id)
-				}
-			}
-			return rs.Err()
-		})
-		if err != nil {
-			return res, err
-		}
+	ids, err := e.s.FailingTraceIDs(ctx, service, from, to, maxTraces)
+	if err != nil {
+		return res, err
 	}
 	res.SampledTraces = len(ids)
 	if len(ids) == 0 {
@@ -172,7 +146,7 @@ func errorMessage(s Span) string {
 func (e *Engine) EdgeRED(ctx context.Context, parent, child string, from, to time.Time, step time.Duration) ([]REDPoint, error) {
 	step = normalizeStep(from, to, step)
 	buckets := map[int64]*redAcc{}
-	err := e.redRows(ctx, "service_edges", "parent = ? AND child = ?", []any{parent, child}, from, to, step,
+	err := e.redRows(ctx, store.REDEdges, redFilter{a: &parent, b: &child}, from, to, step,
 		func(ts int64, _, _ string, calls, errs uint64, sk *sketch.Sketch) {
 			k := ts / int64(step.Seconds()) * int64(step.Seconds())
 			a := buckets[k]

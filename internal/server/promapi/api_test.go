@@ -15,6 +15,7 @@ import (
 
 	"github.com/xyz0kRATOS/nex/internal/server/auth"
 	"github.com/xyz0kRATOS/nex/internal/server/store"
+	"github.com/xyz0kRATOS/nex/internal/server/store/sqlite"
 	"github.com/xyz0kRATOS/nex/internal/sketch"
 )
 
@@ -27,7 +28,7 @@ type fixture struct {
 	t0      time.Time
 }
 
-func exec(t *testing.T, p *store.Partitions, ts time.Time, q string, args ...any) {
+func exec(t *testing.T, p *sqlite.Partitions, ts time.Time, q string, args ...any) {
 	t.Helper()
 	h, err := p.Acquire(context.Background(), p.KeyFor(ts), true)
 	if err != nil {
@@ -49,7 +50,7 @@ func exec(t *testing.T, p *store.Partitions, ts time.Time, q string, args ...any
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
 	ctx := context.Background()
-	st, err := store.Open(ctx, t.TempDir())
+	st, err := sqlite.Open(ctx, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}

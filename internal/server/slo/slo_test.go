@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/xyz0kRATOS/nex/internal/server/query"
-	"github.com/xyz0kRATOS/nex/internal/server/store"
+	"github.com/xyz0kRATOS/nex/internal/server/store/sqlite"
 )
 
 func near(a, b float64) bool { return math.Abs(a-b) < 1e-9 }
@@ -144,7 +144,7 @@ func TestValidate(t *testing.T) {
 }
 
 func TestServiceCRUDAndBurnRates(t *testing.T) {
-	st, err := store.Open(context.Background(), t.TempDir())
+	st, err := sqlite.Open(context.Background(), t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}

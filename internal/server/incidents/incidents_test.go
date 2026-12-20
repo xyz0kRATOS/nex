@@ -14,6 +14,7 @@ import (
 	"github.com/xyz0kRATOS/nex/internal/server/ingest"
 	"github.com/xyz0kRATOS/nex/internal/server/query"
 	"github.com/xyz0kRATOS/nex/internal/server/store"
+	"github.com/xyz0kRATOS/nex/internal/server/store/sqlite"
 )
 
 const m0 = int64(1_764_000_000 / 60 * 60)
@@ -76,7 +77,7 @@ func (f *fakeSummarizer) Summarize(_ context.Context, inc Incident) (string, err
 // and resolves after it ends.
 func TestManagerEndToEnd(t *testing.T) {
 	ctx := context.Background()
-	s, err := store.Open(ctx, t.TempDir())
+	s, err := sqlite.Open(ctx, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -106,7 +107,7 @@ func TestManagerEndToEnd(t *testing.T) {
 
 	cfg := config.Default().Server.Incidents
 	sum := &fakeSummarizer{}
-	m := NewManager(s, query.NewEngine(s), cfg, sum, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	m := NewManager(s.Meta, s, query.NewEngine(s), cfg, sum, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	at := func(minute int) time.Time { return start.Add(time.Duration(minute)*time.Minute + Lag + time.Second) }
 
 	if err := m.Tick(ctx, at(170)); err != nil {

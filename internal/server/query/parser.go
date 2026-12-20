@@ -1,6 +1,7 @@
 // Package query implements nex's read side: the log search syntax, and
-// queries over logs, traces, metrics, RED totals, edges and events that fan
-// out across time partitions.
+// queries over logs, traces, metrics, RED totals, edges and events. It reads
+// through the backend-neutral store.TelemetryStore interface; storage
+// specifics (SQL, partitions, full-text syntax) live in the backend.
 package query
 
 import (
@@ -204,25 +205,6 @@ func tokenize(s string) ([]token, error) {
 	return out, nil
 }
 
-// FTS returns an FTS5 MATCH expression for the positive words (each quoted
-// so user input can't inject FTS syntax), plus NOT clauses when there is at
-// least one positive word. ok is false when there are no positive words.
-func (f Filter) FTS() (expr string, ok bool) {
-	if len(f.Words) == 0 {
-		return "", false
-	}
-	q := func(w string) string { return `"` + strings.ReplaceAll(w, `"`, `""`) + `"` }
-	parts := make([]string, len(f.Words))
-	for i, w := range f.Words {
-		parts[i] = q(w)
-	}
-	expr = strings.Join(parts, " AND ")
-	for _, w := range f.NotWords {
-		expr += " NOT " + q(w)
-	}
-	return expr, true
-}
-
 // Matches evaluates the filter against one record in memory (live tail).
 // Host and container filters are resolved by the caller into resource ids.
 func (f Filter) Matches(service string, sev int32, body string, traceID, spanID []byte, fp int64, attrs map[string]string) bool {
@@ -290,12 +272,6 @@ func anyGlob(patterns []string, s string) bool {
 		}
 	}
 	return false
-}
-
-// globToLike converts a * glob to a SQL LIKE pattern (escape char \).
-func globToLike(p string) string {
-	r := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`, `*`, `%`)
-	return r.Replace(p)
 }
 
 // MatchesResource evaluates the host: and container: terms against a

@@ -39,7 +39,7 @@ type Status func() map[string]any
 type API struct {
 	Engine     *query.Engine
 	Auth       *auth.Auth
-	Store      *store.Store
+	Store      store.TelemetryStore
 	Writer     *store.Writer
 	Tail       *Hub
 	Incidents  *incidents.Repo

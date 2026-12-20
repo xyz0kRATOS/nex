@@ -2,12 +2,10 @@ package promapi
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"math"
 	"sort"
 	"strconv"
-	"strings"
 	"sync"
 	"time"
 
@@ -43,7 +41,7 @@ func (r resolution) bucketMs() int64 {
 
 // storeQuerier reads nex storage as Prometheus series.
 type storeQuerier struct {
-	s   *store.Store
+	s   store.TelemetryStore
 	ret Retention
 	now func() time.Time
 	cat catalog
@@ -54,11 +52,11 @@ type storeQuerier struct {
 
 type resourceInfo struct{ host, container string }
 
-func newStoreQuerier(s *store.Store, ret Retention) *storeQuerier {
+func newStoreQuerier(s store.TelemetryStore, ret Retention) *storeQuerier {
 	return &storeQuerier{s: s, ret: ret, now: time.Now, res: map[int64]resourceInfo{}}
 }
 
-// seriesSlack widens the metric_series first/last-seen filter: last_seen is
+// seriesSlack widens the series last-seen filter: last_seen is
 // flushed to the database periodically.
 const seriesSlack = time.Hour
 
@@ -195,43 +193,17 @@ type storedSeries struct {
 func (q *storeQuerier) findSeries(ctx context.Context, e *entry, ms []*matcher, from int64, skip ...string) ([]storedSeries, error) {
 	// No first_seen bound: data replayed late from an agent's spool can be
 	// older than the series row.
-	where := "name IN (" + placeholders(len(e.otel)) + ") AND last_seen >= ?"
-	args := make([]any, 0, len(e.otel)+2)
-	for _, o := range e.otel {
-		args = append(args, o)
-	}
-	args = append(args, time.UnixMilli(from).Add(-seriesSlack).UnixNano())
+	f := store.SeriesFilter{Names: e.otel, SeenSince: time.UnixMilli(from).Add(-seriesSlack).UnixNano()}
 	if svc, ok := equalValue(ms, "service"); ok {
-		where += " AND service = ?"
-		args = append(args, svc)
+		f.Service = svc
 	}
-	//nolint:gosec // G701: where is built from constant fragments; every value is bound with ?
-	rs, err := q.s.Meta.QueryContext(ctx, "SELECT id, type, temporality, monotonic, labels, resource_id, service FROM metric_series WHERE "+where+" ORDER BY id", args...)
+	rows, err := q.s.FindSeries(ctx, f)
 	if err != nil {
-		return nil, err
-	}
-	type row struct {
-		ss     storedSeries
-		labels string
-		rid    int64
-		svc    string
-	}
-	var rows []row
-	for rs.Next() {
-		var r row
-		if err := rs.Scan(&r.ss.id, &r.ss.typ, &r.ss.temporality, &r.ss.monotonic, &r.labels, &r.rid, &r.svc); err != nil {
-			rs.Close()
-			return nil, err
-		}
-		rows = append(rows, r)
-	}
-	rs.Close()
-	if err := rs.Err(); err != nil {
 		return nil, err
 	}
 	rids := make([]int64, len(rows))
 	for i, r := range rows {
-		rids[i] = r.rid
+		rids[i] = r.ResourceID
 	}
 	resources, err := q.resources(ctx, rids)
 	if err != nil {
@@ -240,8 +212,7 @@ func (q *storeQuerier) findSeries(ctx context.Context, e *entry, ms []*matcher, 
 	filter := otherMatchers(ms, skip...)
 	out := make([]storedSeries, 0, len(rows))
 	for _, r := range rows {
-		var attrs map[string]string
-		_ = json.Unmarshal([]byte(r.labels), &attrs)
+		attrs := r.Labels
 		m := make(map[string]string, len(attrs)+4)
 		keys := make([]string, 0, len(attrs))
 		for k := range attrs {
@@ -251,8 +222,8 @@ func (q *storeQuerier) findSeries(ctx context.Context, e *entry, ms []*matcher, 
 		for _, k := range keys {
 			m[promLabel(k)] = attrs[k]
 		}
-		m["service"] = r.svc
-		ri := resources[r.rid]
+		m["service"] = r.Service
+		ri := resources[r.ResourceID]
 		if ri.host != "" {
 			m["host"] = ri.host
 		}
@@ -260,9 +231,9 @@ func (q *storeQuerier) findSeries(ctx context.Context, e *entry, ms []*matcher, 
 			m["container"] = ri.container
 		}
 		m[nameLabel] = e.prom
-		r.ss.lbls = labelsFromMap(m)
-		if r.ss.lbls.matches(filter) {
-			out = append(out, r.ss)
+		ss := storedSeries{id: r.ID, typ: r.Type, temporality: r.Temporality, monotonic: r.Monotonic, lbls: labelsFromMap(m)}
+		if ss.lbls.matches(filter) {
+			out = append(out, ss)
 		}
 	}
 	return out, nil
@@ -270,7 +241,7 @@ func (q *storeQuerier) findSeries(ctx context.Context, e *entry, ms []*matcher, 
 
 func (q *storeQuerier) resources(ctx context.Context, ids []int64) (map[int64]resourceInfo, error) {
 	out := map[int64]resourceInfo{}
-	var missing []any
+	var missing []int64
 	q.resMu.Lock()
 	for _, id := range ids {
 		if r, ok := q.res[id]; ok {
@@ -280,58 +251,23 @@ func (q *storeQuerier) resources(ctx context.Context, ids []int64) (map[int64]re
 		}
 	}
 	q.resMu.Unlock()
-	for len(missing) > 0 {
-		chunk := missing[:min(len(missing), 500)]
-		missing = missing[len(chunk):]
-		//nolint:gosec // G701: only ? placeholders are concatenated
-		rs, err := q.s.Meta.QueryContext(ctx, "SELECT id, host, container_name FROM resources WHERE id IN ("+placeholders(len(chunk))+")", chunk...)
-		if err != nil {
-			return nil, err
-		}
-		for rs.Next() {
-			var id int64
-			var r resourceInfo
-			if err := rs.Scan(&id, &r.host, &r.container); err != nil {
-				rs.Close()
-				return nil, err
-			}
-			out[id] = r
-			q.resMu.Lock()
-			if len(q.res) < 100_000 {
-				q.res[id] = r // resources never change
-			}
-			q.resMu.Unlock()
-		}
-		rs.Close()
+	if len(missing) == 0 {
+		return out, nil
 	}
+	found, err := q.s.Resources(ctx, missing)
+	if err != nil {
+		return nil, err
+	}
+	q.resMu.Lock()
+	for id, ri := range found {
+		r := resourceInfo{host: ri.Host, container: ri.ContainerName}
+		out[id] = r
+		if len(q.res) < 100_000 {
+			q.res[id] = r // resources never change
+		}
+	}
+	q.resMu.Unlock()
 	return out, nil
-}
-
-func placeholders(n int) string {
-	if n <= 0 {
-		return "NULL"
-	}
-	return strings.TrimSuffix(strings.Repeat("?,", n), ",")
-}
-
-func withPartition(ctx context.Context, p *store.Partitions, k store.Key, fn func(*sql.DB) error) error {
-	h, err := p.Acquire(ctx, k, false)
-	if err != nil || h == nil {
-		return err
-	}
-	defer h.Release()
-	return fn(h.DB)
-}
-
-// chunkIDs splits ids for IN (...) lists.
-func chunkIDs(ids []any, n int) [][]any {
-	var out [][]any
-	for len(ids) > 0 {
-		c := ids[:min(len(ids), n)]
-		ids = ids[len(c):]
-		out = append(out, c)
-	}
-	return out
 }
 
 func (q *storeQuerier) loadPlain(ctx context.Context, e *entry, p selectParams, b *loadBudget) ([]*rawSeries, error) {
@@ -345,84 +281,57 @@ func (q *storeQuerier) loadPlain(ctx context.Context, e *entry, p selectParams, 
 	res := q.pickResolution(p, e.rollupOnly)
 	byID := make(map[int64]*rawSeries, len(ss))
 	info := make(map[int64]storedSeries, len(ss))
-	ids := make([]any, 0, len(ss))
+	ids := make([]int64, 0, len(ss))
 	for _, s := range ss {
 		byID[s.id] = &rawSeries{lbls: s.lbls}
 		info[s.id] = s
 		ids = append(ids, s.id)
 	}
-	from, to := time.UnixMilli(p.from), time.UnixMilli(p.to)
 	acc := map[int64]float64{} // running totals of delta sums
-	var parts *store.Partitions
-	switch res {
-	case resRaw:
-		parts = q.s.Metrics
-	case res1m:
-		parts = q.s.Roll1m
-	default:
-		parts = q.s.Roll1h
-	}
 	bucket := res.bucketMs()
-	for _, k := range parts.Keys(from.Add(-time.Duration(bucket)*time.Millisecond), to) {
-		for _, chunk := range chunkIDs(ids, 500) {
-			var stmt string
-			var args []any
-			if res == resRaw {
-				stmt = "SELECT series_id, ts, value, value, value, value, 1 FROM points WHERE series_id IN (" + placeholders(len(chunk)) + ") AND ts >= ? AND ts <= ? ORDER BY ts"
-				args = append(append(args, chunk...), p.from, p.to)
-			} else {
-				// A rollup row at ts covers [ts, ts+bucket); its sample time is the bucket end.
-				stmt = "SELECT series_id, ts, min, max, sum, last, count FROM metric_rollup WHERE series_id IN (" + placeholders(len(chunk)) + ") AND ts >= ? AND ts <= ? ORDER BY ts"
-				args = append(append(args, chunk...), floorDiv(p.from-bucket, 1000), floorDiv(p.to-bucket, 1000))
-			}
-			err := withPartition(ctx, parts, k, func(db *sql.DB) error {
-				rs, err := db.QueryContext(ctx, stmt, args...)
-				if err != nil {
-					return err
-				}
-				defer rs.Close()
-				n := 0
-				for rs.Next() {
-					var id, ts int64
-					var mn, mx, sum, last, count float64
-					if err := rs.Scan(&id, &ts, &mn, &mx, &sum, &last, &count); err != nil {
-						return err
-					}
-					s, si := byID[id], info[id]
-					smp := sample{t: ts, min: mn, max: mx}
-					if res != resRaw {
-						smp.t = ts*1000 + bucket
-						if smp.t < p.from || smp.t > p.to {
-							continue
-						}
-					}
-					switch {
-					case si.typ == store.MetricSum && si.temporality == 1:
-						// Delta sums become cumulative counters so rate() works.
-						acc[id] += sum
-						smp.v, smp.min, smp.max = acc[id], acc[id], acc[id]
-					case si.typ == store.MetricSum && si.monotonic:
-						smp.v = last
-					default:
-						smp.v = sum / math.Max(count, 1) // gauge: the bucket average
-					}
-					s.samples = append(s.samples, smp)
-					n++
-					if n%4096 == 0 {
-						if err := b.addSamples(4096); err != nil {
-							return err
-						}
-					}
-				}
-				if err := b.addSamples(n % 4096); err != nil {
-					return err
-				}
-				return rs.Err()
-			})
-			if err != nil {
-				return nil, err
-			}
+	n := 0
+	add := func(id int64, smp sample, sum, last, count float64) error {
+		s, si := byID[id], info[id]
+		switch {
+		case si.typ == store.MetricSum && si.temporality == 1:
+			// Delta sums become cumulative counters so rate() works.
+			acc[id] += sum
+			smp.v, smp.min, smp.max = acc[id], acc[id], acc[id]
+		case si.typ == store.MetricSum && si.monotonic:
+			smp.v = last
+		default:
+			smp.v = sum / math.Max(count, 1) // gauge: the bucket average
 		}
+		s.samples = append(s.samples, smp)
+		n++
+		if n%4096 == 0 {
+			return b.addSamples(4096)
+		}
+		return nil
+	}
+	if res == resRaw {
+		err = q.s.ScanPoints(ctx, store.PointQuery{SeriesIDs: ids, From: p.from, To: p.to + 1, Ordered: true}, func(r store.PointRow) error {
+			return add(r.SeriesID, sample{t: r.TS, min: r.Value, max: r.Value}, r.Value, r.Value, 1)
+		})
+	} else {
+		// A rollup row at ts covers [ts, ts+bucket); its sample time is the bucket end.
+		rq := store.MetricRollupQuery{Resolution: store.Res1m, SeriesIDs: ids, From: floorDiv(p.from-bucket, 1000), To: floorDiv(p.to-bucket, 1000) + 1, Ordered: true}
+		if res == res1h {
+			rq.Resolution = store.Res1h
+		}
+		err = q.s.ScanMetricRollups(ctx, rq, func(r store.MetricRollupRow) error {
+			t := r.TS*1000 + bucket
+			if t < p.from || t > p.to {
+				return nil
+			}
+			return add(r.SeriesID, sample{t: t, min: r.Min, max: r.Max}, r.Sum, r.Last, float64(r.Count))
+		})
+	}
+	if err == nil {
+		err = b.addSamples(n % 4096)
+	}
+	if err != nil {
+		return nil, err
 	}
 	out := make([]*rawSeries, 0, len(ss))
 	for _, s := range ss {
@@ -468,7 +377,7 @@ func (q *storeQuerier) loadHist(ctx context.Context, e *entry, p selectParams, b
 		return nil, err
 	}
 	info := make(map[int64]storedSeries, len(ss))
-	ids := make([]any, 0, len(ss))
+	ids := make([]int64, 0, len(ss))
 	for _, s := range ss {
 		info[s.id] = s
 		ids = append(ids, s.id)
@@ -517,63 +426,42 @@ func (q *storeQuerier) loadHist(ctx context.Context, e *entry, p selectParams, b
 		r.samples = append(r.samples, sample{t: t, v: v, min: v, max: v})
 		return nil
 	}
-	from, to := time.UnixMilli(p.from), time.UnixMilli(p.to)
-	for _, k := range q.s.Metrics.Keys(from, to) {
-		for _, chunk := range chunkIDs(ids, 500) {
-			err := withPartition(ctx, q.s.Metrics, k, func(db *sql.DB) error {
-				rs, err := db.QueryContext(ctx, "SELECT series_id, ts, count, sum, bounds, counts FROM hist_points WHERE series_id IN ("+placeholders(len(chunk))+") AND ts >= ? AND ts <= ? ORDER BY ts",
-					append(append([]any{}, chunk...), p.from, p.to)...)
-				if err != nil {
+	var bounds, counts []float64
+	err = q.s.ScanHistograms(ctx, store.PointQuery{SeriesIDs: ids, From: p.from, To: p.to + 1, Ordered: true}, func(h store.HistRow) error {
+		si := info[h.SeriesID]
+		id, ts, count, sum := h.SeriesID, h.TS, float64(h.Count), h.Sum
+		delta := si.temporality == 1
+		n := 1
+		var err error
+		switch e.kind {
+		case kindHistSum:
+			err = add(key{id, ""}, si.lbls, ts, sum, delta)
+		case kindHistCount:
+			err = add(key{id, ""}, si.lbls, ts, count, delta)
+		default:
+			bounds, counts = bounds[:0], counts[:0]
+			if json.Unmarshal([]byte(h.Bounds), &bounds) != nil || json.Unmarshal([]byte(h.Counts), &counts) != nil {
+				return nil
+			}
+			cum := 0.0
+			for i, bound := range bounds {
+				if i < len(counts) {
+					cum += counts[i]
+				}
+				if err = add(key{id, formatLe(bound)}, si.lbls, ts, cum, delta); err != nil {
 					return err
 				}
-				defer rs.Close()
-				var bounds []float64
-				var counts []float64
-				for rs.Next() {
-					var id, ts int64
-					var count, sum float64
-					var bj, cj string
-					if err := rs.Scan(&id, &ts, &count, &sum, &bj, &cj); err != nil {
-						return err
-					}
-					si := info[id]
-					delta := si.temporality == 1
-					n := 1
-					switch e.kind {
-					case kindHistSum:
-						err = add(key{id, ""}, si.lbls, ts, sum, delta)
-					case kindHistCount:
-						err = add(key{id, ""}, si.lbls, ts, count, delta)
-					default:
-						bounds, counts = bounds[:0], counts[:0]
-						if json.Unmarshal([]byte(bj), &bounds) != nil || json.Unmarshal([]byte(cj), &counts) != nil {
-							continue
-						}
-						cum := 0.0
-						for i, bound := range bounds {
-							if i < len(counts) {
-								cum += counts[i]
-							}
-							if err = add(key{id, formatLe(bound)}, si.lbls, ts, cum, delta); err != nil {
-								return err
-							}
-						}
-						err = add(key{id, "+Inf"}, si.lbls, ts, count, delta)
-						n = len(bounds) + 1
-					}
-					if err != nil {
-						return err
-					}
-					if err := b.addSamples(n); err != nil {
-						return err
-					}
-				}
-				return rs.Err()
-			})
-			if err != nil {
-				return nil, err
 			}
+			err = add(key{id, "+Inf"}, si.lbls, ts, count, delta)
+			n = len(bounds) + 1
 		}
+		if err != nil {
+			return err
+		}
+		return b.addSamples(n)
+	})
+	if err != nil {
+		return nil, err
 	}
 	res := make([]*rawSeries, 0, len(order))
 	for _, k := range order {
@@ -595,34 +483,23 @@ type redKey struct {
 // Counters are cumulative from the start of the loaded window.
 func (q *storeQuerier) loadRED(ctx context.Context, f *redFamily, es []*entry, p selectParams, b *loadBudget) ([]*rawSeries, error) {
 	res := q.pickResolution(p, true)
-	parts := q.s.Roll1m
-	if res == res1h {
-		parts = q.s.Roll1h
-	}
 	bucket := res.bucketMs()
-	where := "ts >= ? AND ts <= ?"
-	args := []any{floorDiv(p.from-bucket, 1000), floorDiv(p.to-bucket, 1000)}
+	rq := store.REDQuery{Table: f.table, Resolution: store.Res1m, From: floorDiv(p.from-bucket, 1000), To: floorDiv(p.to-bucket, 1000) + 1, Ordered: true}
+	if res == res1h {
+		rq.Resolution = store.Res1h
+	}
 	if v, ok := equalValue(p.matchers, f.colA); ok {
-		where += " AND " + f.colA + " = ?"
-		args = append(args, v)
+		rq.A = &v
 	}
 	if v, ok := equalValue(p.matchers, f.colB); ok {
-		where += " AND " + f.colB + " = ?"
-		args = append(args, v)
+		rq.B = &v
 	}
-	needSketch := false
 	for _, e := range es {
 		if e.redField == "quantile" || e.redField == "bucket" {
-			needSketch = true
+			rq.WithSketch = true
 		}
 	}
-	cols := "ts, " + f.colA + ", " + f.colB + ", calls, errors, dur_sum"
-	if needSketch {
-		cols += ", sketch"
-	} else {
-		cols += ", NULL"
-	}
-	stmt := "SELECT " + cols + " FROM " + f.table + " WHERE " + where + " ORDER BY ts"
+	needSketch := rq.WithSketch
 
 	filter := otherMatchers(p.matchers)
 	series := map[redKey]*rawSeries{}
@@ -664,70 +541,57 @@ func (q *storeQuerier) loadRED(ctx context.Context, f *redFamily, es []*entry, p
 		r.samples = append(r.samples, sample{t: t, v: v, min: v, max: v})
 		return b.addSamples(1)
 	}
-	for _, k := range parts.Keys(time.UnixMilli(p.from-bucket), time.UnixMilli(p.to)) {
-		err := withPartition(ctx, parts, k, func(db *sql.DB) error {
-			rs, err := db.QueryContext(ctx, stmt, args...)
+	err := q.s.ScanRED(ctx, rq, func(row store.REDRow) error {
+		a, bb := row.A, row.B
+		calls, errs, durSum := float64(row.Calls), float64(row.Errors), row.DurSum
+		t := row.TS*1000 + bucket
+		if t < p.from || t > p.to {
+			return nil
+		}
+		var sk *sketch.Sketch
+		if needSketch {
+			sk = sketch.Decode(row.Sketch)
+		}
+		var err error
+		for _, e := range es {
+			rk := redKey{e: e, a: a, b: bb}
+			switch e.redField {
+			case "calls", "count":
+				err = emit(rk, t, calls, true)
+			case "errors":
+				err = emit(rk, t, errs, true)
+			case "sum":
+				err = emit(rk, t, durSum/1000, true)
+			case "quantile":
+				if calls == 0 {
+					continue
+				}
+				for _, qv := range redQuantiles {
+					rk.extra = formatLe(qv)
+					if err = emit(rk, t, sk.Quantile(qv)/1000, false); err != nil {
+						break
+					}
+				}
+			case "bucket":
+				for _, le := range redBuckets {
+					rk.extra = formatLe(le)
+					if err = emit(rk, t, float64(sk.CountAtMost(le*1000)), true); err != nil {
+						break
+					}
+				}
+				if err == nil {
+					rk.extra = "+Inf"
+					err = emit(rk, t, calls, true)
+				}
+			}
 			if err != nil {
 				return err
 			}
-			defer rs.Close()
-			for rs.Next() {
-				var ts int64
-				var a, bb string
-				var calls, errs, durSum float64
-				var blob []byte
-				if err := rs.Scan(&ts, &a, &bb, &calls, &errs, &durSum, &blob); err != nil {
-					return err
-				}
-				t := ts*1000 + bucket
-				if t < p.from || t > p.to {
-					continue
-				}
-				var sk *sketch.Sketch
-				if needSketch {
-					sk = sketch.Decode(blob)
-				}
-				for _, e := range es {
-					rk := redKey{e: e, a: a, b: bb}
-					switch e.redField {
-					case "calls", "count":
-						err = emit(rk, t, calls, true)
-					case "errors":
-						err = emit(rk, t, errs, true)
-					case "sum":
-						err = emit(rk, t, durSum/1000, true)
-					case "quantile":
-						if calls == 0 {
-							continue
-						}
-						for _, qv := range redQuantiles {
-							rk.extra = formatLe(qv)
-							if err = emit(rk, t, sk.Quantile(qv)/1000, false); err != nil {
-								break
-							}
-						}
-					case "bucket":
-						for _, le := range redBuckets {
-							rk.extra = formatLe(le)
-							if err = emit(rk, t, float64(sk.CountAtMost(le*1000)), true); err != nil {
-								break
-							}
-						}
-						if err == nil {
-							rk.extra = "+Inf"
-							err = emit(rk, t, calls, true)
-						}
-					}
-					if err != nil {
-						return err
-					}
-				}
-			}
-			return rs.Err()
-		})
-		if err != nil {
-			return nil, err
 		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
 	out := make([]*rawSeries, 0, len(series))
 	for _, r := range series {
@@ -848,89 +712,32 @@ func (q *storeQuerier) bucketBounds(ctx context.Context, ss []storedSeries, from
 	if len(ss) == 0 {
 		return out, nil
 	}
-	ids := make([]any, 0, len(ss))
+	ids := make([]int64, 0, len(ss))
 	for _, s := range ss {
 		ids = append(ids, s.id)
 	}
-	keys := q.s.Metrics.Keys(time.UnixMilli(from), time.UnixMilli(to))
-	for i := len(keys) - 1; i >= 0 && len(out) < len(ss); i-- {
-		for _, chunk := range chunkIDs(ids, 500) {
-			err := withPartition(ctx, q.s.Metrics, keys[i], func(db *sql.DB) error {
-				rs, err := db.QueryContext(ctx, "SELECT series_id, max(ts), bounds FROM hist_points WHERE series_id IN ("+placeholders(len(chunk))+") GROUP BY series_id", chunk...)
-				if err != nil {
-					return err
-				}
-				defer rs.Close()
-				for rs.Next() {
-					var id, ts int64
-					var bj string
-					if err := rs.Scan(&id, &ts, &bj); err != nil {
-						return err
-					}
-					if _, done := out[id]; done {
-						continue
-					}
-					var bounds []float64
-					if json.Unmarshal([]byte(bj), &bounds) != nil {
-						continue
-					}
-					les := make([]string, 0, len(bounds)+1)
-					for _, b := range bounds {
-						les = append(les, formatLe(b))
-					}
-					out[id] = append(les, "+Inf")
-				}
-				return rs.Err()
-			})
-			if err != nil {
-				return nil, err
-			}
+	found, err := q.s.HistogramBounds(ctx, ids, from, to)
+	if err != nil {
+		return nil, err
+	}
+	for id, bounds := range found {
+		les := make([]string, 0, len(bounds)+1)
+		for _, b := range bounds {
+			les = append(les, formatLe(b))
 		}
+		out[id] = append(les, "+Inf")
 	}
 	return out, nil
 }
 
 // redPairs lists distinct (colA, colB) pairs with RED rows in [from, to].
 func (q *storeQuerier) redPairs(ctx context.Context, f *redFamily, ms []*matcher, from, to int64) ([][2]string, error) {
-	parts := q.s.Roll1m
+	rq := store.REDQuery{Table: f.table, Resolution: store.Res1m, From: floorDiv(from, 1000) - 3600, To: floorDiv(to, 1000) + 1}
 	if time.Duration(to-from)*time.Millisecond > 7*24*time.Hour || time.Since(time.UnixMilli(from)) > q.ret.OneMinute {
-		parts = q.s.Roll1h
+		rq.Resolution = store.Res1h
 	}
-	where, args := "ts >= ? AND ts <= ?", []any{floorDiv(from, 1000) - 3600, floorDiv(to, 1000)}
 	if v, ok := equalValue(ms, f.colA); ok {
-		where += " AND " + f.colA + " = ?"
-		args = append(args, v)
+		rq.A = &v
 	}
-	seen := map[[2]string]bool{}
-	var out [][2]string
-	for _, k := range parts.Keys(time.UnixMilli(from).Add(-time.Hour), time.UnixMilli(to)) {
-		err := withPartition(ctx, parts, k, func(db *sql.DB) error {
-			rs, err := db.QueryContext(ctx, "SELECT DISTINCT "+f.colA+", "+f.colB+" FROM "+f.table+" WHERE "+where, args...)
-			if err != nil {
-				return err
-			}
-			defer rs.Close()
-			for rs.Next() {
-				var pr [2]string
-				if err := rs.Scan(&pr[0], &pr[1]); err != nil {
-					return err
-				}
-				if !seen[pr] {
-					seen[pr] = true
-					out = append(out, pr)
-				}
-			}
-			return rs.Err()
-		})
-		if err != nil {
-			return nil, err
-		}
-	}
-	sort.Slice(out, func(i, j int) bool {
-		if out[i][0] != out[j][0] {
-			return out[i][0] < out[j][0]
-		}
-		return out[i][1] < out[j][1]
-	})
-	return out, nil
+	return q.s.REDPairs(ctx, rq)
 }

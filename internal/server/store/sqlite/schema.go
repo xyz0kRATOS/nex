@@ -1,4 +1,4 @@
-package store
+package sqlite
 
 // Schemas are append-only lists of migration steps per file kind. Never edit
 // a released step; add a new one. Each file records its version in

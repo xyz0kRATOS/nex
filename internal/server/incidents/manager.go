@@ -2,6 +2,7 @@ package incidents
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -51,7 +52,7 @@ type Manager struct {
 	OnChange func(change string, inc Incident)
 
 	repo       *Repo
-	s          *store.Store
+	s          ServiceLister
 	q          *query.Engine
 	cfg        config.IncidentsConfig
 	log        *slog.Logger
@@ -70,10 +71,17 @@ type Manager struct {
 	sumQ chan int64
 }
 
-// NewManager builds a manager. summarizer may be nil.
-func NewManager(s *store.Store, q *query.Engine, cfg config.IncidentsConfig, summarizer Summarizer, log *slog.Logger) *Manager {
+// ServiceLister lists known services (store.TelemetryStore implements it).
+type ServiceLister interface {
+	ServiceList() []store.ServiceInfo
+}
+
+// NewManager builds a manager over the incidents in meta (control-plane
+// SQLite, whatever the telemetry backend) and the services in s.
+// summarizer may be nil.
+func NewManager(meta *sql.DB, s ServiceLister, q *query.Engine, cfg config.IncidentsConfig, summarizer Summarizer, log *slog.Logger) *Manager {
 	return &Manager{
-		repo: NewRepo(s.Meta), s: s, q: q, cfg: cfg, log: log, summarizer: summarizer, now: time.Now,
+		repo: NewRepo(meta), s: s, q: q, cfg: cfg, log: log, summarizer: summarizer, now: time.Now,
 		analyzed: map[int64]time.Time{}, summed: map[int64]time.Time{}, cache: map[int64]map[string]*query.MinuteStats{},
 		sumQ: make(chan int64, 32),
 	}

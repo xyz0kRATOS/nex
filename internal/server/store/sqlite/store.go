@@ -1,4 +1,4 @@
-package store
+package sqlite
 
 import (
 	"context"
@@ -10,9 +10,14 @@ import (
 	"sort"
 	"sync"
 	"time"
+
+	"github.com/xyz0kRATOS/nex/internal/server/store"
 )
 
-// Store owns every database file under the data directory.
+// Store is the SQLite telemetry backend. It owns every database file under
+// the data directory: meta.db (dimension tables, events, and the control-
+// plane tables other packages reach through Meta) and the time-partitioned
+// telemetry files.
 type Store struct {
 	dir  string
 	Meta *sql.DB
@@ -115,22 +120,8 @@ func (s *Store) SetKV(ctx context.Context, key, value string) error {
 
 // ------------------------------------------------------------ id caches ---
 
-// ErrCardinality is returned for a new resource or metric series when a
-// cardinality cap (Limits) is reached.
-var ErrCardinality = errors.New("cardinality limit reached")
-
-// Limits caps the distinct active resources and metric series. A zero cap
-// is unlimited. Entries unseen for ActiveWindow leave the cache (and stop
-// counting) at the next FlushMeta.
-type Limits struct {
-	MaxResources       int
-	MaxSeries          int
-	MaxSeriesPerMetric int
-	ActiveWindow       time.Duration
-}
-
 // SetLimits applies cardinality caps. Call before ingesting.
-func (s *Store) SetLimits(l Limits) {
+func (s *Store) SetLimits(l store.Limits) {
 	s.resources.setLimits(l.MaxResources, 0, l.ActiveWindow)
 	s.series.setLimits(l.MaxSeries, l.MaxSeriesPerMetric, l.ActiveWindow)
 }
@@ -220,7 +211,7 @@ func (c *idCache) get(ctx context.Context, hash int64, name string, mode cacheMo
 			c.rejected[name]++
 		}
 		c.mu.Unlock()
-		return 0, ErrCardinality
+		return 0, store.ErrCardinality
 	}
 	c.mu.Unlock()
 
@@ -288,52 +279,27 @@ func (c *idCache) sweep(now int64) {
 	}
 }
 
-// NameCount is the number of active series of one metric.
-type NameCount struct {
-	Name     string `json:"name"`
-	Series   int    `json:"series"`
-	Rejected int64  `json:"rejected"` // new series refused by a cap since start
-}
-
-// CacheStats describes one bounded id cache.
-type CacheStats struct {
-	Active        int   `json:"active"`
-	Limit         int   `json:"limit"` // 0 = unlimited
-	PerNameLimit  int   `json:"per_name_limit,omitempty"`
-	Overflow      int   `json:"overflow"`
-	OverflowLimit int   `json:"overflow_limit"`
-	Rejected      int64 `json:"rejected"`
-}
-
-func (c *idCache) stats() CacheStats {
+func (c *idCache) stats() store.CacheStats {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return CacheStats{
+	return store.CacheStats{
 		Active: c.normal, Limit: c.limit, PerNameLimit: c.perName, Overflow: c.overflow,
 		OverflowLimit: c.overflowLimit, Rejected: c.rejectedTotal,
 	}
 }
 
-// Cardinality reports active resources and series, and the top metric names
-// by active series.
-type Cardinality struct {
-	Resources CacheStats  `json:"resources"`
-	Series    CacheStats  `json:"series"`
-	Top       []NameCount `json:"top"`
-}
-
 // Cardinality returns cache sizes and the top n metrics by active series.
-func (s *Store) Cardinality(n int) Cardinality {
-	out := Cardinality{Resources: s.resources.stats(), Series: s.series.stats()}
+func (s *Store) Cardinality(n int) store.Cardinality {
+	out := store.Cardinality{Resources: s.resources.stats(), Series: s.series.stats()}
 	c := s.series
 	c.mu.Lock()
-	top := make([]NameCount, 0, len(c.names))
+	top := make([]store.NameCount, 0, len(c.names))
 	for name, cnt := range c.names {
-		top = append(top, NameCount{Name: name, Series: cnt, Rejected: c.rejected[name]})
+		top = append(top, store.NameCount{Name: name, Series: cnt, Rejected: c.rejected[name]})
 	}
 	for name, r := range c.rejected {
 		if _, ok := c.names[name]; !ok {
-			top = append(top, NameCount{Name: name, Rejected: r})
+			top = append(top, store.NameCount{Name: name, Rejected: r})
 		}
 	}
 	c.mu.Unlock()
@@ -424,20 +390,14 @@ func (s *Store) TouchService(name, namespace string, ts int64) {
 	s.services[name] = v
 }
 
-// ServiceInfo is a known service and when it was seen.
-type ServiceInfo struct {
-	Name, Namespace string
-	First, Last     int64 // unix nanos
-}
-
 // ServiceList returns all known services from memory (including ones not
 // yet flushed to meta.db), sorted by name.
-func (s *Store) ServiceList() []ServiceInfo {
+func (s *Store) ServiceList() []store.ServiceInfo {
 	s.svcMu.Lock()
 	defer s.svcMu.Unlock()
-	out := make([]ServiceInfo, 0, len(s.services))
+	out := make([]store.ServiceInfo, 0, len(s.services))
 	for name, v := range s.services {
-		out = append(out, ServiceInfo{Name: name, Namespace: v.namespace, First: v.first, Last: v.last})
+		out = append(out, store.ServiceInfo{Name: name, Namespace: v.namespace, First: v.first, Last: v.last})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out
