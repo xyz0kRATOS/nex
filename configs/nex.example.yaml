@@ -105,6 +105,53 @@ agent:
     #   - include: ["/var/log/myapp/*.log"]
     #     exclude: ["/var/log/myapp/*.gz"]
     #     service: myapp
+    #     format: auto # or a preset parser: nginx, postgres, mysql, redis, caddy
+    prometheus:
+      # Defaults for every target; see docs/agent.md#prometheus-scraping.
+      interval: 30s
+      timeout: 10s
+      max_response_bytes: 4MiB # larger scrape bodies are rejected
+      sample_limit: 50000 # a scrape with more samples fails (reported as up=0)
+      # Scrape containers labelled nex.scrape=true (nex.scrape.port, nex.scrape.path).
+      docker_discovery: true
+      targets: []
+      # targets:
+      #   - url: http://localhost:9100/metrics
+      #     service: node-exporter
+      #     interval: 15s
+      #     labels: {env: prod}
+      #     bearer_token_file: /etc/nex/scrape.token
+      #     tls: {ca_file: "", insecure_skip_verify: false}
+    eventlog:
+      # Windows only (ignored elsewhere). Security needs an administrator or LocalSystem.
+      enabled: true
+      channels: [Application, System]
+  # Presets for well-known software; see docs/integrations.md.
+  integrations: []
+  # integrations:
+  #   - type: nginx      # access/error logs + stub_status (set metrics: to its URL)
+  #   - type: postgres   # logs; metrics via postgres_exporter
+  #     metrics: http://localhost:9187/metrics
+  #   - type: caddy      # JSON logs + http://localhost:2019/metrics
+  # Mask sensitive data in logs and span attributes before it leaves the host.
+  redaction:
+    enabled: true
+    credit_cards: true # Luhn-checked card numbers
+    jwts: true
+    bearer_tokens: true # Authorization headers, token=/api_key= values
+    api_keys: true # GitHub, GitLab, Slack, Stripe, Google, OpenAI-style keys
+    aws_keys: true
+    passwords: true # password=..., "password": "...", user:pass@ in URLs
+    emails: false # personal data: opt in
+    ipv4: false # personal data: opt in
+    custom: []
+    # custom:
+    #   - name: customer-id
+    #     pattern: "CUST-[0-9]{6}"
+    #     replacement: "CUST-xxxxxx"
+    drop_keys: [] # attribute keys removed entirely
+    hash_keys: [] # attribute values replaced with a salted hash, e.g. [user.id]
+    hash_salt: ""
   pipeline:
     batch_max_items: 2048
     batch_max_wait: 2s

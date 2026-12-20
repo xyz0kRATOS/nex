@@ -165,6 +165,9 @@ type AgentConfig struct {
 	Collectors   AgentCollectors   `yaml:"collectors"`
 	Pipeline     PipelineConfig    `yaml:"pipeline"`
 	Resource     map[string]string `yaml:"resource"` // extra resource attributes added to everything
+	// Integrations are presets for well-known software (see docs/integrations.md).
+	Integrations []Integration   `yaml:"integrations"`
+	Redaction    RedactionConfig `yaml:"redaction"`
 }
 
 // AgentServer is where the agent ships telemetry.
@@ -194,6 +197,10 @@ type AgentCollectors struct {
 	Host   HostCollector   `yaml:"host"`
 	Docker DockerCollector `yaml:"docker"`
 	Files  []FileCollector `yaml:"files"`
+	// Prometheus scrapes /metrics endpoints.
+	Prometheus PrometheusCollector `yaml:"prometheus"`
+	// EventLog reads the Windows Event Log (Windows only).
+	EventLog EventLogCollector `yaml:"eventlog"`
 }
 
 // HostCollector gathers host metrics.
@@ -216,6 +223,9 @@ type FileCollector struct {
 	Include []string `yaml:"include"`
 	Exclude []string `yaml:"exclude"`
 	Service string   `yaml:"service"`
+	// Format selects a log parser: auto (default) or a preset's format
+	// (nginx, postgres, mysql, redis, caddy).
+	Format string `yaml:"format"`
 }
 
 // PipelineConfig controls batching and on-disk buffering.
@@ -261,9 +271,12 @@ func Default() Config {
 				HTTPListen: "127.0.0.1:4318",
 			}},
 			Collectors: AgentCollectors{
-				Host:   HostCollector{Enabled: true, Interval: Duration(10 * time.Second)},
-				Docker: DockerCollector{Enabled: true, Interval: Duration(10 * time.Second)},
+				Host:       HostCollector{Enabled: true, Interval: Duration(10 * time.Second)},
+				Docker:     DockerCollector{Enabled: true, Interval: Duration(10 * time.Second)},
+				Prometheus: defaultPrometheus(),
+				EventLog:   defaultEventLog(),
 			},
+			Redaction: defaultRedaction(),
 			Pipeline: PipelineConfig{
 				BatchMaxItems: 2048,
 				BatchMaxWait:  Duration(2 * time.Second),

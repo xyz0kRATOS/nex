@@ -78,6 +78,7 @@ type tailed struct {
 	attrs    []*commonpb.KeyValue
 	fp       string
 	fpLen    int
+	format   string // logparse format
 }
 
 // New returns a file collector. dataDir holds offset checkpoints.
@@ -149,7 +150,7 @@ func (c *Collector) scan() {
 				if _, ok := c.files[p]; ok || excluded(p, cfg.Exclude) {
 					continue
 				}
-				if err := c.open(p, cfg.Service, false); err != nil {
+				if err := c.open(p, cfg.Service, cfg.Format, false); err != nil {
 					c.log.Debug("open log file", "path", p, "err", err)
 				}
 			}
@@ -170,7 +171,7 @@ func excluded(p string, patterns []string) bool {
 }
 
 // open starts tailing p. fromStart forces offset 0 (used after rotation).
-func (c *Collector) open(p, service string, fromStart bool) error {
+func (c *Collector) open(p, service, format string, fromStart bool) error {
 	f, err := openShared(p)
 	if err != nil {
 		return err
@@ -185,7 +186,7 @@ func (c *Collector) open(p, service string, fromStart bool) error {
 		service = strings.TrimSuffix(base, filepath.Ext(base))
 	}
 	t := &tailed{
-		path: p, f: f, info: info, joiner: logparse.NewJoiner(),
+		path: p, f: f, info: info, joiner: logparse.NewJoiner(), format: format,
 		resource: c.resourceFor(service),
 		attrs:    []*commonpb.KeyValue{otlpx.Str("log.file.path", p), otlpx.Str("log.file.name", filepath.Base(p))},
 	}
@@ -238,7 +239,7 @@ func (c *Collector) poll(ctx context.Context, t *tailed) {
 		c.readAll(ctx, t, true)
 		service := otlpx.Get(t.resource.Attributes, "service.name")
 		c.closeFile(t)
-		if err := c.open(t.path, service, true); err != nil {
+		if err := c.open(t.path, service, t.format, true); err != nil {
 			c.log.Debug("reopen rotated file", "path", t.path, "err", err)
 		}
 	case cur.Size() < t.offset:
@@ -264,7 +265,7 @@ func (c *Collector) readAll(ctx context.Context, t *tailed, final bool) {
 	now := time.Now()
 	emit := func(lines []logparse.Line) {
 		for _, l := range lines {
-			out = append(out, logparse.Parse(l.Text).ToOTLP(time.Time{}, now, t.attrs...))
+			out = append(out, logparse.ParseAs(t.format, l.Text).ToOTLP(time.Time{}, now, t.attrs...))
 		}
 	}
 	buf := make([]byte, readChunk)

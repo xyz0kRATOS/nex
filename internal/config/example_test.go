@@ -30,6 +30,10 @@ func TestExampleConfigMatchesDefaults(t *testing.T) {
 	want.Server.DataDir, want.Agent.DataDir = "/var/lib/nex", "/var/lib/nex-agent"
 	// Empty YAML collections decode to empty, non-nil values.
 	want.Agent.Collectors.Files = []FileCollector{}
+	want.Agent.Collectors.Prometheus.Targets = []ScrapeTarget{}
+	want.Agent.Integrations = []Integration{}
+	want.Agent.Redaction.Custom = []RedactionRule{}
+	want.Agent.Redaction.DropKeys, want.Agent.Redaction.HashKeys = []string{}, []string{}
 	want.Agent.Resource = map[string]string{}
 	want.Server.HTTP.TrustedProxies = []string{}
 	if !reflect.DeepEqual(got, want) {

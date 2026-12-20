@@ -146,15 +146,22 @@ type ContainerInfo struct {
 		} `json:"Health"`
 	} `json:"State"`
 	Config struct {
-		Image  string            `json:"Image"`
-		Tty    bool              `json:"Tty"`
-		Labels map[string]string `json:"Labels"`
+		Image        string              `json:"Image"`
+		Tty          bool                `json:"Tty"`
+		Labels       map[string]string   `json:"Labels"`
+		ExposedPorts map[string]struct{} `json:"ExposedPorts"` // "8080/tcp"
 	} `json:"Config"`
 	HostConfig struct {
-		NanoCPUs  int64 `json:"NanoCpus"`
-		CPUQuota  int64 `json:"CpuQuota"`
-		CPUPeriod int64 `json:"CpuPeriod"`
+		NanoCPUs    int64  `json:"NanoCpus"`
+		CPUQuota    int64  `json:"CpuQuota"`
+		CPUPeriod   int64  `json:"CpuPeriod"`
+		NetworkMode string `json:"NetworkMode"`
 	} `json:"HostConfig"`
+	NetworkSettings struct {
+		Networks map[string]struct {
+			IPAddress string `json:"IPAddress"`
+		} `json:"Networks"`
+	} `json:"NetworkSettings"`
 }
 
 // Inspect returns container details.

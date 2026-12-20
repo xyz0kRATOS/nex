@@ -111,7 +111,11 @@ func (c *Config) ValidateAgent() error {
 		if len(f.Include) == 0 {
 			errs = append(errs, fmt.Errorf("agent.collectors.files[%d].include: at least one glob required", i))
 		}
+		if !validLogFormat(f.Format) {
+			errs = append(errs, fmt.Errorf("agent.collectors.files[%d].format: unknown format %q", i, f.Format))
+		}
 	}
+	errs = append(errs, c.validateAgentSources())
 	p := a.Pipeline
 	if p.BatchMaxItems < 1 || p.BatchMaxItems > 100_000 {
 		errs = append(errs, errors.New("agent.pipeline.batch_max_items: must be between 1 and 100000"))

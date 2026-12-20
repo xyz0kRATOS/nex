@@ -321,3 +321,36 @@ func TestRealDocker(t *testing.T) {
 	}
 	t.Fatalf("no logs/metrics from real container; got %d records, metrics %v", len(s.records()), s.metricNames())
 }
+
+func TestNewContainerDiscoveryAndFormat(t *testing.T) {
+	c := New(config.DockerCollector{}, &sink{}, nil, t.TempDir(), slog.New(slog.NewTextHandler(io.Discard, nil)))
+	var info ContainerInfo
+	err := json.Unmarshal([]byte(`{"Id":"x1","Name":"/web",
+		"Config":{"Image":"nginx:1.27","Labels":{"nex.scrape":"true"},"ExposedPorts":{"80/tcp":{},"53/udp":{},"9113/tcp":{}}},
+		"HostConfig":{"NetworkMode":"bridge"},
+		"NetworkSettings":{"Networks":{"bridge":{"IPAddress":"172.17.0.5"},"none":{"IPAddress":""}}}}`), &info)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ct := c.newContainer(info)
+	if ct.format != "nginx" || len(ct.ips) != 1 || ct.ips["bridge"] != "172.17.0.5" || fmt.Sprint(ct.ports) != "[80 9113]" || ct.hostNet {
+		t.Fatalf("container = %+v", ct)
+	}
+	c.ctrs[ct.id] = ct
+	d := c.Containers()
+	if len(d) != 1 || d[0].ID != "x1" || d[0].Labels["nex.scrape"] != "true" || d[0].Resource != ct.resource {
+		t.Fatalf("discovered = %+v", d)
+	}
+
+	for _, tc := range []struct{ label, image, want string }{
+		{"", "postgres:16", "postgres"},
+		{"redis", "acme/app", "redis"},
+		{"auto", "nginx", "auto"},
+		{"bogus", "mysql:8", "mysql"},
+		{"", "acme/app", ""},
+	} {
+		if got := logFormat(tc.label, tc.image); got != tc.want {
+			t.Errorf("logFormat(%q, %q) = %q, want %q", tc.label, tc.image, got, tc.want)
+		}
+	}
+}
