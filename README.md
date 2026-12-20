@@ -144,6 +144,7 @@ Which of these to expose on a public server: [docs/deploy.md](docs/deploy.md#fir
 ## Documentation
 
 - [Deploying nex: options, sizing, TLS, backups, upgrades, hardening](docs/deploy.md)
+- [Installing on Linux with systemd (release binaries)](docs/linux.md)
 - [Architecture](docs/architecture.md)
 - [Connecting your applications (OpenTelemetry, log/trace linking)](docs/instrumentation.md)
 - [Agent: what it collects, delivery guarantees, running it](docs/agent.md)

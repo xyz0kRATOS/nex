@@ -260,9 +260,13 @@ address on the compose network. Tell the server to believe Caddy's
 addresses:
 
 ```sh
-echo "NEX_SERVER_HTTP_TRUSTED_PROXIES=$(docker network inspect nex_default -f '{{range .IPAM.Config}}{{.Subnet}}{{end}}')" >> .env.server
+echo "NEX_TRUSTED_PROXIES=$(docker network inspect nex_default -f '{{range .IPAM.Config}}{{.Subnet}}{{end}}')" >> .env
 docker compose --profile tls up -d --wait
 ```
+
+(`compose.yaml` passes `NEX_TRUSTED_PROXIES` to the server as
+`NEX_SERVER_HTTP_TRUSTED_PROXIES`; set it in `.env`, not `.env.server`,
+because a value in `compose.yaml`'s `environment:` wins over `env_file`.)
 
 **7. Verify.**
 
@@ -512,7 +516,7 @@ Before you rely on it ([security.md](security.md) has the details):
 - [ ] 4317 not reachable from the internet (`NEX_OTLP_BIND=127.0.0.1` or a
       private address); agents connect via 443 with TLS verification on.
 - [ ] Provider firewall: only 22 (your addresses), 80 and 443.
-- [ ] `NEX_SERVER_HTTP_TRUSTED_PROXIES` set to the compose subnet, so login
+- [ ] `NEX_TRUSTED_PROXIES` (in `.env`) set to the compose subnet, so login
       rate limits and audit entries see real client addresses.
 - [ ] `NEX_SERVER_HTTP_PUBLIC_URL` set (links in notifications, SSO).
 - [ ] The generated first admin password changed or stored in a password
@@ -533,73 +537,16 @@ Before you rely on it ([security.md](security.md) has the details):
 
 ## Alternative: binaries and systemd
 
-For a host without Docker. Build the binaries with `task build` (or take
-them from a release archive once published) and install them:
-
-```sh
-sudo install -m 755 bin/nex-server bin/nexctl /usr/local/bin/
-sudo useradd --system --home /var/lib/nex --shell /usr/sbin/nologin nex
-sudo install -d -m 750 /etc/nex
-```
-
-`/etc/nex/nex.yaml` (mode 640, group `nex`), keeping both listeners on
-loopback behind a proxy:
-
-```yaml
-server:
-  http:
-    listen: 127.0.0.1:8080
-    public_url: https://nex.example.com
-    trusted_proxies: [127.0.0.1]
-  otlp:
-    grpc_listen: 127.0.0.1:4317
-  backup:
-    enabled: true
-    keep: 3
-```
-
-`/etc/systemd/system/nex-server.service`:
-
-```ini
-[Unit]
-Description=nex server
-After=network-online.target
-Wants=network-online.target
-
-[Service]
-User=nex
-Group=nex
-ExecStart=/usr/local/bin/nex-server --config /etc/nex/nex.yaml
-# Secrets as NEX_* variables, e.g. NEX_SERVER_AUTH_BOOTSTRAP_ADMIN_PASSWORD
-EnvironmentFile=-/etc/nex/nex-server.env
-StateDirectory=nex
-Restart=on-failure
-NoNewPrivileges=true
-ProtectSystem=strict
-ProtectHome=true
-PrivateTmp=true
-
-[Install]
-WantedBy=multi-user.target
-```
-
-```sh
-sudo systemctl daemon-reload && sudo systemctl enable --now nex-server
-journalctl -u nex-server | grep -i "first admin"
-```
-
-`StateDirectory=nex` creates `/var/lib/nex` (the default
-`server.data_dir`) owned by `nex`. For TLS, run Caddy from your
-distribution with the same site block as
-[`deploy/caddy/Caddyfile`](../deploy/caddy/Caddyfile), with `nex-server`
-replaced by `127.0.0.1`. `nexctl` reads the same config:
-`sudo -u nex nexctl --config /etc/nex/nex.yaml token list`.
-
-Agents as binaries: `nex-agent --config /etc/nex/nex.yaml` with an `agent:`
-section (`server.endpoint: nex.example.com:443`, `server.token_file`), run
-as root or as a user in the `docker` group with read access to the logs it
-tails ([agent.md](agent.md#as-a-linux-binary)); a unit like the one above
-with `StateDirectory=nex-agent`. Windows: [agent.md](agent.md#on-windows).
+For a host without Docker, follow [linux.md](linux.md): it installs the
+release binaries, runs the server and agent under the hardened units in
+[`deploy/systemd/`](../deploy/systemd/) (also shipped in the release
+archives), and covers HTTPS, agents on other hosts, upgrades and
+uninstalling. For TLS in front of the server, run Caddy from your
+distribution with the site block from
+[`deploy/caddy/Caddyfile`](../deploy/caddy/Caddyfile), `nex-server`
+replaced by `127.0.0.1`, and set `server.http.trusted_proxies: [127.0.0.1]`.
+Everything else in this guide (sizing, firewall, backups, hardening)
+applies unchanged.
 
 ## Alternative: Kubernetes
 
