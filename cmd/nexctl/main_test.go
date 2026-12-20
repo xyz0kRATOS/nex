@@ -50,3 +50,29 @@ func TestTokenAndUserCommands(t *testing.T) {
 		t.Fatal("missing data dir accepted")
 	}
 }
+
+func TestBrowserToken(t *testing.T) {
+	dir := t.TempDir()
+	code, secret, errs := ctl(t, "--data-dir", dir, "token", "create", "--kind", "browser", "--name", "shop",
+		"--service", "shop-web", "--origin", "https://shop.example.com", "--origin", "https://www.example.com,https://*.example.org")
+	if code != 0 || !strings.HasPrefix(secret, "nexb_") || !strings.Contains(errs, `data-key="`+strings.TrimSpace(secret)+`"`) {
+		t.Fatalf("browser token create: %d %q %q", code, secret, errs)
+	}
+	if _, list, _ := ctl(t, "--data-dir", dir, "token", "list"); !strings.Contains(list, "browser") {
+		t.Fatalf("token list:\n%s", list)
+	}
+	// The service defaults to the name.
+	if code, _, errs := ctl(t, "--data-dir", dir, "token", "create", "--kind", "browser", "--name", "blog"); code != 0 {
+		t.Fatalf("default service: %d %s", code, errs)
+	}
+	for _, args := range [][]string{
+		{"--kind", "browser", "--name", "x", "--origin", "shop.example.com"},
+		{"--kind", "browser", "--name", "bad name"},
+		{"--kind", "ingest", "--name", "x", "--origin", "https://shop.example.com"},
+		{"--kind", "read", "--name", "x", "--service", "svc"},
+	} {
+		if code, _, _ := ctl(t, append([]string{"--data-dir", dir, "token", "create"}, args...)...); code != 1 {
+			t.Errorf("%v accepted", args)
+		}
+	}
+}

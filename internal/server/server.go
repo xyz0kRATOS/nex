@@ -38,6 +38,7 @@ import (
 	"github.com/xyz0kRATOS/nex/internal/server/ingest"
 	"github.com/xyz0kRATOS/nex/internal/server/logmetric"
 	"github.com/xyz0kRATOS/nex/internal/server/query"
+	"github.com/xyz0kRATOS/nex/internal/server/rum"
 	"github.com/xyz0kRATOS/nex/internal/server/saved"
 	"github.com/xyz0kRATOS/nex/internal/server/slo"
 	"github.com/xyz0kRATOS/nex/internal/server/store"
@@ -125,6 +126,7 @@ func Run(ctx context.Context, l config.Loaded, log *slog.Logger) error {
 	})
 	uptimeSvc := uptime.New(st.Meta, alertSvc, cfg.Alerts.UptimeHistory.Std(), log.With("component", "uptime"))
 
+	var rumH *rum.Handler // browser monitoring, when enabled
 	started := time.Now()
 	proc, _ := process.NewProcess(int32(os.Getpid())) //nolint:gosec // pids fit
 	statusFn := func() map[string]any {
@@ -136,12 +138,16 @@ func Run(ctx context.Context, l config.Loaded, log *slog.Logger) error {
 				rss = mi.RSS
 			}
 		}
-		return map[string]any{
+		out := map[string]any{
 			"version": version.Get(), "uptime_seconds": int64(time.Since(started).Seconds()),
 			"storage_bytes": st.Usage(), "writer": w.Stats(), "ingested": in.Stats(), "aggregator": agg.Stats(),
 			"live_tails": hub.Subscribers(), "notifications": alertSvc.Stats(),
 			"process": map[string]any{"rss_bytes": rss, "heap_bytes": ms.HeapAlloc, "goroutines": runtime.NumGoroutine()},
 		}
+		if rumH != nil {
+			out["rum"] = rumH.Stats()
+		}
+		return out
 	}
 
 	// Writer runs on its own context so it can drain after listeners stop.
@@ -210,14 +216,23 @@ func Run(ctx context.Context, l config.Loaded, log *slog.Logger) error {
 	otlpMux := http.NewServeMux()
 	otlprecv.RegisterHTTP(otlpMux, in, MaxOTLPBody)
 	mux.Handle("/v1/", ingestAuthHTTP(au, otlpMux))
-	(&api.API{
+	apiSrv := &api.API{
 		Engine: engine, Auth: au, Store: st, Writer: w, Tail: hub, Incidents: incMgr.Repo(),
 		Saved: saved.New(st.Meta), SLOs: slo.New(st.Meta, engine), LogMetrics: logMetrics,
 		Alerts: alertSvc, Uptime: uptimeSvc,
 		Retention: cfg.Retention, SessionTTL: cfg.Auth.SessionTTL.Std(), Status: statusFn,
 		Log: log.With("component", "api"), TrustedProxies: proxies,
 		IncidentMgr: incMgr, AI: aiInfo, Summarizer: summarizer, Asker: asker, AIRequestsPerHour: cfg.AI.UserRequestsPerHour,
-	}).Register(mux)
+	}
+	if cfg.RUM.Enabled {
+		// Browser monitoring (docs/browser.md): /v1/rum takes only browser
+		// tokens and is more specific than the OTLP routes under /v1/.
+		rumH = rum.New(au, in, cfg.RUM, apiSrv.ClientKey, log.With("component", "rum"))
+		mux.Handle(rum.Path, rumH)
+		mux.Handle("GET "+webui.RUMPrefix, webui.RUMHandler())
+		apiSrv.Browser = api.BrowserInfo{Enabled: true, ScriptPath: webui.RUMScriptPath(), Endpoint: rum.Path}
+	}
+	apiSrv.Register(mux)
 
 	mux.Handle("/", webui.Handler()) // dashboard; more specific routes above take precedence
 

@@ -32,6 +32,7 @@ time-series chart to zoom** into that window.
 | **Logs: search** | Full-text and field search (see below), newest first, with paging. Click a row for its attributes, host and container, trace link, "all logs of this trace" and "same error" (fingerprint) filters. |
 | **Logs: live tail** | Streams matching records as they arrive (Server-Sent Events). Pause, clear; if the browser falls behind, skipped lines are counted rather than slowing ingestion. |
 | **Errors** | Warning-and-above messages grouped by signature (ids, numbers, IPs and quoted values ignored), with counts and first/last seen; click a pattern to see its log lines. |
+| **Browser** | Real user monitoring from the [browser script](browser.md): page loads per minute and load time, JavaScript errors per page load, **Core Web Vitals** (LCP, INP, CLS, FCP, TTFB at p75) per route coloured good / needs improvement / poor, slowest routes, top JavaScript errors (linking to their logs), browser, OS and device breakdowns, and the slowest page views linking to their traces (marked when backend spans joined). A **Set up** panel shows the script tag to install. |
 | **Traces** | Trace search by service, root operation, minimum duration and errors, newest or **slowest** first. A trace opens as a waterfall (below). |
 | **Metrics** | Every metric nex has stored, with aggregation (avg/max/min/sum/last/rate) and grouping (by service, host, container or each series). The resolution (raw, 1-minute, 1-hour) is chosen from the range. |
 | **Dashboards** | Your own and shared dashboards of panels (see below). |

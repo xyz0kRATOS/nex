@@ -24,7 +24,10 @@ and an explained guess at the root-cause service.
 > ([how it works](docs/incidents.md)), and sends **alerts**: incidents, custom
 > threshold rules on requests, metrics and logs, and HTTP/TCP uptime checks,
 > to Slack, Discord, Teams, PagerDuty, email or webhooks, with silences and
-> maintenance windows ([alerts](docs/alerts.md)). See the [roadmap](#roadmap).
+> maintenance windows ([alerts](docs/alerts.md)). A small script on your
+> website adds **browser monitoring**: page loads, Core Web Vitals and
+> JavaScript errors, linked to backend traces ([browser](docs/browser.md)).
+> See the [roadmap](#roadmap).
 
 ## Quickstart
 
@@ -93,7 +96,7 @@ nex-server config validate
 
 | Port | Component | Purpose |
 |---|---|---|
-| 8080 | nex-server | Dashboard, REST API, OTLP/HTTP |
+| 8080 | nex-server | Dashboard, REST API, OTLP/HTTP, browser monitoring script and beacons |
 | 4317 | nex-server | OTLP/gRPC from agents and SDKs (ingest token required) |
 | 127.0.0.1:4317/4318 | nex-agent | OTLP from local apps |
 | 127.0.0.1:13133 | nex-agent | Health endpoint |
@@ -120,6 +123,7 @@ nex-server config validate
 - [Incidents: detection, grouping, root cause](docs/incidents.md)
 - [AI features (optional): incident summaries, ask your data](docs/ai.md)
 - [Alerts: channels, rules, silences, uptime checks](docs/alerts.md)
+- [Browser monitoring (RUM): page loads, Web Vitals, JS errors](docs/browser.md)
 - [REST API and search syntax](docs/api.md)
 - [Configuration reference](docs/config.md)
 - [Security notes](docs/security.md)

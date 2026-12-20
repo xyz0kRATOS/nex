@@ -73,6 +73,7 @@ internal/
     alerts/     alert rules, silences, notification routing and log
       notify/   Slack, Discord, Teams, PagerDuty, email, webhook delivery
     uptime/     HTTP(S)/TCP uptime checks and their results
+    rum/        browser monitoring beacons (/v1/rum) -> OTLP spans, logs, metrics
   agent/        agent wiring, self metrics, /stats
     collector/  host, docker, filetail, prom (Prometheus scraping), eventlog (Windows)
     hostinfo/   host identity (also from a container via /hostfs)
@@ -85,7 +86,7 @@ internal/
     receiver/   local OTLP endpoint
 test/bench/     agentbench, serverbench (resource benchmarks), otlpsink
 demo/           instrumented demo shop (separate Go module)
-web/            dashboard source (React, TypeScript, Vite)
+web/            dashboard source (React, TypeScript, Vite); web/rum: the browser monitoring script
 deploy/         Dockerfile, Caddyfile
 configs/        nex.example.yaml (kept in sync with defaults by a test)
 docs/           this documentation
@@ -144,7 +145,10 @@ milliseconds; logs and spans are unix nanoseconds.
    coalesces batches for up to 200ms into one transaction per partition. If
    its queue is full for 5s, the request gets `RESOURCE_EXHAUSTED` / 429 and
    the agent backs off with its data safe in the disk spool.
-6. After commit, log rows go to live-tail subscribers. Aggregates are merged
+6. Browser beacons (`POST /v1/rum`, [browser monitoring](browser.md)) are
+   validated and converted to OTLP spans, logs and metrics, then take the
+   same path from step 2.
+7. After commit, log rows go to live-tail subscribers. Aggregates are merged
    into the 1-minute rollup files every 15s (adding to existing rows, so data
    replayed late from an agent's spool is counted correctly).
 

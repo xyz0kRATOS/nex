@@ -100,6 +100,15 @@ server:
     #     from: nex@example.com
     #     to: [oncall@example.com]
     channels: {}
+  rum:
+    # Browser monitoring: serve /rum/nex-rum.js and accept beacons on
+    # POST /v1/rum from pages using a browser token
+    # (`nexctl token create --kind browser`). See docs/browser.md.
+    enabled: true
+    max_body_bytes: 64KiB # one beacon
+    token_requests_per_minute: 6000 # beacons per browser token (whole site)
+    ip_requests_per_minute: 120 # beacons per visitor address (/64 for IPv6)
+    max_routes: 200 # distinct page routes per token; more become "/(other)"
 
 agent:
   server:

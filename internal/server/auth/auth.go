@@ -4,6 +4,7 @@
 // SHA-256 is stored. Kinds:
 //   - ingest: agents and SDKs sending telemetry (OTLP, deploy events)
 //   - read:   scripts and tools reading the query API
+//   - browser: the RUM script on a website (public; /v1/rum only, see browser.go)
 //
 // Users are local accounts (bcrypt) with admin or viewer roles; the
 // dashboard uses session cookies.
@@ -29,6 +30,9 @@ import (
 const (
 	KindIngest = "ingest"
 	KindRead   = "read"
+	// KindBrowser tokens appear in web page source, so they can only send
+	// browser monitoring data to /v1/rum.
+	KindBrowser = "browser"
 )
 
 // Roles.
@@ -52,6 +56,7 @@ type Auth struct {
 	// CacheTTL bounds how long a revoked token keeps working.
 	CacheTTL time.Duration
 	used     map[int64]int64 // token id -> last used, flushed periodically
+	browser  map[int64]browserCached
 }
 
 type cached struct {
@@ -81,8 +86,11 @@ func randomString(n int) (string, error) {
 }
 
 func tokenPrefix(kind string) string {
-	if kind == KindIngest {
+	switch kind {
+	case KindIngest:
 		return "nexi_"
+	case KindBrowser:
+		return "nexb_"
 	}
 	return "nexr_"
 }
@@ -100,8 +108,8 @@ type Token struct {
 
 // CreateToken stores a new token and returns its secret (shown once).
 func (a *Auth) CreateToken(ctx context.Context, name, kind string) (string, Token, error) {
-	if kind != KindIngest && kind != KindRead {
-		return "", Token{}, fmt.Errorf("token kind must be %q or %q", KindIngest, KindRead)
+	if kind != KindIngest && kind != KindRead && kind != KindBrowser {
+		return "", Token{}, fmt.Errorf("token kind must be %q, %q or %q", KindIngest, KindRead, KindBrowser)
 	}
 	if strings.TrimSpace(name) == "" {
 		return "", Token{}, errors.New("token name required")
@@ -167,7 +175,7 @@ func (a *Auth) RevokeToken(ctx context.Context, idOrPrefix string) error {
 // VerifyToken checks secret and returns the token id. wantKind "" accepts any kind.
 func (a *Auth) VerifyToken(ctx context.Context, secret, wantKind string) (int64, string, error) {
 	secret = strings.TrimSpace(secret)
-	if !strings.HasPrefix(secret, "nexi_") && !strings.HasPrefix(secret, "nexr_") {
+	if !strings.HasPrefix(secret, "nexi_") && !strings.HasPrefix(secret, "nexr_") && !strings.HasPrefix(secret, "nexb_") {
 		return 0, "", ErrInvalid
 	}
 	h := sha256.Sum256([]byte(secret))

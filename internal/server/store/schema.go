@@ -262,6 +262,10 @@ CREATE TABLE uptime_results (
 	PRIMARY KEY (check_id, ts)
 ) WITHOUT ROWID;
 CREATE INDEX uptime_results_ts ON uptime_results(ts)`,
+	// browser (RUM) tokens: the page origins allowed to use one (JSON array,
+	// empty = any) and the service its data is recorded under.
+	`ALTER TABLE api_tokens ADD COLUMN allowed_origins TEXT NOT NULL DEFAULT '';
+ALTER TABLE api_tokens ADD COLUMN browser_service TEXT NOT NULL DEFAULT ''`,
 }
 
 var logsSchema = []string{

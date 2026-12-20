@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 	"text/tabwriter"
 	"time"
 
@@ -32,6 +33,10 @@ Usage:
 
 Commands:
   token create --kind ingest|read --name NAME   create a token (the secret is shown once)
+  token create --kind browser --name NAME [--service SVC] [--origin URL]...
+                                                create a browser monitoring (RUM) token: its data
+                                                is recorded as SVC (default NAME), and only pages
+                                                on the given origins may use it (default any)
   token list                                    list tokens
   token revoke ID|PREFIX                        revoke a token
   user create --email EMAIL [--role admin|viewer] [--password PW]
@@ -93,7 +98,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 
 	sub := flag.NewFlagSet(rest[0]+" "+rest[1], flag.ContinueOnError)
 	sub.SetOutput(stderr)
-	kind := sub.String("kind", "", "token kind: ingest or read")
+	kind := sub.String("kind", "", "token kind: ingest, read or browser")
+	service := sub.String("service", "", "browser token: service name for its data (default: the token name)")
+	var origins originList
+	sub.Var(&origins, "origin", "browser token: allowed page origin, e.g. https://shop.example.com (repeatable)")
 	name := sub.String("name", "", "token name")
 	email := sub.String("email", "", "user email")
 	role := sub.String("role", auth.RoleViewer, "user role: admin or viewer")
@@ -108,11 +116,30 @@ func run(args []string, stdout, stderr io.Writer) int {
 	}
 	switch rest[0] + " " + rest[1] {
 	case "token create":
-		secret, t, err := a.CreateToken(ctx, *name, *kind)
+		var secret string
+		var t auth.Token
+		if *kind == auth.KindBrowser {
+			svc := *service
+			if svc == "" {
+				svc = *name
+			}
+			secret, t, err = a.CreateBrowserToken(ctx, *name, svc, origins)
+		} else {
+			if *service != "" || len(origins) > 0 {
+				return fail(errors.New("--service and --origin only apply to --kind browser"))
+			}
+			secret, t, err = a.CreateToken(ctx, *name, *kind)
+		}
 		if err != nil {
 			return fail(err)
 		}
-		fmt.Fprintf(stderr, "created %s token %q (id %d). Store the secret now; it is not shown again:\n", t.Kind, t.Name, t.ID)
+		if t.Kind == auth.KindBrowser {
+			fmt.Fprintf(stderr, "created browser token %q (id %d). It is public by design (it goes in your page source)\n"+
+				"and can only send browser monitoring data. Add it to your site with:\n"+
+				"  <script src=\"https://NEX_HOST/rum/nex-rum.js\" data-key=\"%s\" async></script>\n", t.Name, t.ID, secret)
+		} else {
+			fmt.Fprintf(stderr, "created %s token %q (id %d). Store the secret now; it is not shown again:\n", t.Kind, t.Name, t.ID)
+		}
 		fmt.Fprintln(stdout, secret)
 	case "token list":
 		toks, err := a.ListTokens(ctx)
@@ -166,4 +193,18 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	return 0
+}
+
+// originList collects repeated --origin flags (comma-separated values too).
+type originList []string
+
+func (o *originList) String() string { return strings.Join(*o, ",") }
+
+func (o *originList) Set(v string) error {
+	for p := range strings.SplitSeq(v, ",") {
+		if p = strings.TrimSpace(p); p != "" {
+			*o = append(*o, p)
+		}
+	}
+	return nil
 }

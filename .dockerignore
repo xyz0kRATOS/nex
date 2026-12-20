@@ -7,3 +7,4 @@ web/node_modules
 coverage.*
 internal/webui/dist/assets
 internal/webui/dist/index.html
+internal/webui/dist/rum
