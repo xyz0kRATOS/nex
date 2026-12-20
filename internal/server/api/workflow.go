@@ -65,7 +65,11 @@ func (a *API) registerWorkflow(mux interface {
 
 // requireSession admits dashboard sessions only (optionally admins only).
 // Writes must be JSON: a cross-site form can't send that content type.
+// Admin-only writes are recorded in the audit log like requireAdmin's.
 func (a *API) requireSession(adminOnly bool, next http.Handler) http.Handler {
+	if adminOnly {
+		next = a.auditAdminRequest(next)
+	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if bearer(r) != "" {
 			writeErr(w, http.StatusForbidden, "API tokens are read-only; sign in to the dashboard to change incidents")
@@ -77,6 +81,7 @@ func (a *API) requireSession(adminOnly bool, next http.Handler) http.Handler {
 			return
 		}
 		if adminOnly && p.User.Role != auth.RoleAdmin {
+			a.recordDenied(r.WithContext(context.WithValue(r.Context(), principalKey{}, p)))
 			writeErr(w, http.StatusForbidden, "only admins can resolve or reopen incidents")
 			return
 		}

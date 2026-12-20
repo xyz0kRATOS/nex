@@ -19,6 +19,7 @@ import (
 
 	"github.com/xyz0kRATOS/nex/internal/config"
 	"github.com/xyz0kRATOS/nex/internal/server/alerts"
+	"github.com/xyz0kRATOS/nex/internal/server/audit"
 	"github.com/xyz0kRATOS/nex/internal/server/auth"
 	"github.com/xyz0kRATOS/nex/internal/server/incidents"
 	"github.com/xyz0kRATOS/nex/internal/server/logmetric"
@@ -64,6 +65,12 @@ type API struct {
 	AIRequestsPerHour int
 	// Browser describes browser monitoring setup (docs/browser.md).
 	Browser BrowserInfo
+	// Audit records sign-ins and admin changes (optional: nil records nothing).
+	Audit *audit.Log
+	// Config is the running configuration, served redacted on the admin
+	// settings page; ConfigSource is the file it was read from.
+	Config       config.Config
+	ConfigSource string
 
 	limiter    *limiter
 	aiLimiter  *limiter
@@ -105,6 +112,7 @@ func (a *API) Register(mux *http.ServeMux) {
 	a.registerAlerts(mux)
 	a.registerLimits(mux)
 	a.registerBrowser(mux)
+	a.registerAdmin(mux)
 }
 
 // ------------------------------------------------------------------- auth ---
@@ -197,6 +205,11 @@ func (a *API) login(w http.ResponseWriter, r *http.Request) {
 	u, err := a.Auth.Login(r.Context(), body.Email, body.Password)
 	if err != nil {
 		if errors.Is(err, auth.ErrInvalid) {
+			// The attempted email is recorded (never the password).
+			e := a.auditEntry(r, audit.ActionLogin)
+			e.Actor, e.Outcome = strings.ToLower(strings.TrimSpace(body.Email)), audit.OutcomeFailure
+			e.Details = map[string]any{"reason": "invalid email or password"}
+			a.record(r, e)
 			writeErr(w, http.StatusUnauthorized, "invalid email or password")
 			return
 		}
@@ -208,6 +221,9 @@ func (a *API) login(w http.ResponseWriter, r *http.Request) {
 		a.internal(w, err)
 		return
 	}
+	e := a.auditEntry(r, audit.ActionLogin)
+	e.ActorKind, e.ActorID, e.Actor = audit.ActorUser, u.ID, u.Email
+	a.record(r, e)
 	// Secure follows the request scheme so plain-HTTP localhost installs work;
 	// behind TLS (or a proxy setting X-Forwarded-Proto) it is always set.
 	http.SetCookie(w, &http.Cookie{ //nolint:gosec // Secure is set whenever the request is HTTPS
@@ -219,6 +235,11 @@ func (a *API) login(w http.ResponseWriter, r *http.Request) {
 
 func (a *API) logout(w http.ResponseWriter, r *http.Request) {
 	if c, err := r.Cookie(SessionCookie); err == nil {
+		if u, err := a.Auth.SessionUser(r.Context(), c.Value); err == nil {
+			e := a.auditEntry(r, audit.ActionLogout)
+			e.ActorKind, e.ActorID, e.Actor = audit.ActorUser, u.ID, u.Email
+			a.record(r, e)
+		}
 		_ = a.Auth.DeleteSession(r.Context(), c.Value)
 	}
 	http.SetCookie(w, &http.Cookie{Name: SessionCookie, Value: "", Path: "/", MaxAge: -1, //nolint:gosec // expiring cookie; Secure follows the scheme

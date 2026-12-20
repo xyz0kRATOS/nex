@@ -65,14 +65,17 @@ func (a *API) requireUser(next http.Handler) http.Handler {
 }
 
 // requireAdmin is requireUser for admins (403 for other users): configuration
-// changes can't be made with API tokens.
+// changes can't be made with API tokens. Every mutating admin request is
+// recorded in the audit log, as are non-admins' attempts.
 func (a *API) requireAdmin(next http.Handler) http.Handler {
+	audited := a.auditAdminRequest(next)
 	return a.requireUser(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if p, _ := r.Context().Value(principalKey{}).(Principal); p.User == nil || p.User.Role != auth.RoleAdmin {
+			a.recordDenied(r)
 			writeErr(w, http.StatusForbidden, "an admin session is required")
 			return
 		}
-		next.ServeHTTP(w, r)
+		audited.ServeHTTP(w, r)
 	}))
 }
 

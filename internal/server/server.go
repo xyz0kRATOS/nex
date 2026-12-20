@@ -33,6 +33,7 @@ import (
 	"github.com/xyz0kRATOS/nex/internal/server/ai"
 	"github.com/xyz0kRATOS/nex/internal/server/alerts"
 	"github.com/xyz0kRATOS/nex/internal/server/api"
+	"github.com/xyz0kRATOS/nex/internal/server/audit"
 	"github.com/xyz0kRATOS/nex/internal/server/auth"
 	"github.com/xyz0kRATOS/nex/internal/server/incidents"
 	"github.com/xyz0kRATOS/nex/internal/server/ingest"
@@ -110,7 +111,11 @@ func Run(ctx context.Context, l config.Loaded, log *slog.Logger) error {
 	}
 	in.LogMetrics = logMetrics
 	limiter := applyLimits(cfg, tel, in, log)
-	jb := &jobs{s: tel, in: in, agg: agg, au: au, ret: cfg.Retention, log: log.With("component", "jobs")}
+	auditLog := audit.New(meta)
+	jb := &jobs{
+		s: tel, in: in, agg: agg, au: au, ret: cfg.Retention, log: log.With("component", "jobs"),
+		audit: auditLog, auditKeep: cfg.Audit.Retention.Std(),
+	}
 
 	engine := query.NewEngine(tel)
 	// Optional Claude features (docs/ai.md): off unless enabled with a key.
@@ -239,6 +244,7 @@ func Run(ctx context.Context, l config.Loaded, log *slog.Logger) error {
 		Retention: cfg.Retention, SessionTTL: cfg.Auth.SessionTTL.Std(), Status: statusFn,
 		Log: log.With("component", "api"), TrustedProxies: proxies,
 		IncidentMgr: incMgr, AI: aiInfo, Summarizer: summarizer, Asker: asker, AIRequestsPerHour: cfg.AI.UserRequestsPerHour,
+		Audit: auditLog, Config: l.Config, ConfigSource: l.Source,
 	}
 	if cfg.RUM.Enabled {
 		// Browser monitoring (docs/browser.md): /v1/rum takes only browser
