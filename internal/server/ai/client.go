@@ -14,36 +14,30 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"strings"
-	"time"
 	"unicode/utf8"
-
-	"github.com/anthropics/anthropic-sdk-go/v2"
-	"github.com/anthropics/anthropic-sdk-go/v2/option"
 
 	"github.com/xyz0kRATOS/nex/internal/config"
 )
 
-// Messages creates one Claude message. The SDK's Beta.Messages service
-// satisfies it through sdkMessages; tests use a fake.
+// Messages creates one Claude message. httpMessages (messages.go) is the
+// real implementation; tests use a fake.
 type Messages interface {
-	New(ctx context.Context, p anthropic.BetaMessageNewParams) (*anthropic.BetaMessage, error)
+	New(ctx context.Context, p *Request) (*Response, error)
 }
 
-type sdkMessages struct {
-	c       anthropic.Client
-	timeout time.Duration
-}
-
-func (s sdkMessages) New(ctx context.Context, p anthropic.BetaMessageNewParams) (*anthropic.BetaMessage, error) {
-	return s.c.Beta.Messages.New(ctx, p, option.WithRequestTimeout(s.timeout))
-}
-
-// NewMessages returns the Anthropic API client for cfg. The key comes only
-// from the config (never from other environment variables).
+// NewMessages returns the Claude API client for cfg. The key comes only from
+// the config (never from other environment variables). Each request is
+// bounded by cfg.Timeout, retries included.
 func NewMessages(cfg config.AIConfig) Messages {
-	c := anthropic.NewClient(option.WithAPIKey(cfg.APIKey), option.WithMaxRetries(2))
-	return sdkMessages{c: c, timeout: cfg.Timeout.Std()}
+	return &httpMessages{
+		hc:      &http.Client{},
+		baseURL: defaultBaseURL,
+		key:     cfg.APIKey,
+		timeout: cfg.Timeout.Std(),
+		sleep:   sleepCtx,
+	}
 }
 
 // Client holds the request settings shared by summaries and questions.
@@ -72,19 +66,21 @@ var fallbackModels = map[string]bool{
 
 // params builds a request. The system prompt is constant per feature so it
 // (and the tool list before it) is served from the prompt cache.
-func (c *Client) params(system string, msgs []anthropic.BetaMessageParam) anthropic.BetaMessageNewParams {
-	p := anthropic.BetaMessageNewParams{
+func (c *Client) params(system string, msgs []Message) *Request {
+	sys := TextBlock(system)
+	sys.CacheControl = Ephemeral()
+	p := &Request{
 		Model:     c.model,
 		MaxTokens: c.maxTokens,
 		Messages:  msgs,
-		System:    []anthropic.BetaTextBlockParam{{Text: system, CacheControl: anthropic.NewBetaCacheControlEphemeralParam()}},
+		System:    []Block{sys},
 	}
 	if c.effort != "" {
-		p.OutputConfig.Effort = anthropic.BetaOutputConfigEffort(c.effort)
+		p.OutputConfig = &OutputConfig{Effort: c.effort}
 	}
 	if fallbackModels[c.model] {
-		p.Betas = append(p.Betas, anthropic.AnthropicBetaServerSideFallback2026_07_01)
-		p.Fallbacks = anthropic.BetaFallbacksParamOfDefault()
+		p.Betas = append(p.Betas, betaFallback)
+		p.Fallbacks = "default"
 	}
 	return p
 }
@@ -96,19 +92,19 @@ var (
 	ErrNoAnswer = errors.New("the model returned no answer")
 )
 
-// describe turns an SDK error into a short message that is safe to show and
+// describe turns an API error into a short message that is safe to show and
 // log: status and type only.
 func describe(err error) error {
 	if err == nil {
 		return nil
 	}
-	var apiErr *anthropic.Error
+	apiErr, isAPI := isAPIError(err)
 	switch {
 	case errors.Is(err, context.DeadlineExceeded):
 		return errors.New("the request to the Claude API timed out")
 	case errors.Is(err, context.Canceled):
 		return err
-	case errors.As(err, &apiErr):
+	case isAPI:
 		switch code := apiErr.StatusCode; {
 		case code == 401 || code == 403:
 			return fmt.Errorf("the Claude API rejected the API key (HTTP %d)", code)
@@ -126,21 +122,21 @@ func describe(err error) error {
 }
 
 // text returns the message's text blocks joined, ignoring thinking.
-func text(m *anthropic.BetaMessage) string {
+func text(m *Response) string {
 	var b strings.Builder
-	for _, block := range m.Content {
-		if t, ok := block.AsAny().(anthropic.BetaTextBlock); ok {
+	for _, block := range m.Blocks() {
+		if block.Type == "text" {
 			if b.Len() > 0 {
 				b.WriteString("\n\n")
 			}
-			b.WriteString(t.Text)
+			b.WriteString(block.Text)
 		}
 	}
 	return strings.TrimSpace(b.String())
 }
 
 // spent is the tokens a response cost, cached input included.
-func spent(m *anthropic.BetaMessage) int64 {
+func spent(m *Response) int64 {
 	u := m.Usage
 	return u.InputTokens + u.CacheCreationInputTokens + u.CacheReadInputTokens + u.OutputTokens
 }

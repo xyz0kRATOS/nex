@@ -9,8 +9,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/anthropics/anthropic-sdk-go/v2"
-
 	"github.com/xyz0kRATOS/nex/internal/server/incidents"
 	"github.com/xyz0kRATOS/nex/internal/server/query"
 )
@@ -63,10 +61,11 @@ var summarySchema = map[string]any{
 // Summarize returns the incident's summary as markdown-ish plain text.
 func (s *Summarizer) Summarize(ctx context.Context, inc incidents.Incident) (string, error) {
 	prompt := buildSummaryPrompt(inc, s.evidence(ctx, inc))
-	p := s.c.params(summarySystem, []anthropic.BetaMessageParam{
-		anthropic.NewBetaUserMessage(anthropic.NewBetaTextBlock(prompt)),
-	})
-	p.OutputConfig.Format = anthropic.BetaJSONOutputFormatParam{Schema: summarySchema}
+	p := s.c.params(summarySystem, []Message{UserMessage(TextBlock(prompt))})
+	if p.OutputConfig == nil {
+		p.OutputConfig = &OutputConfig{}
+	}
+	p.OutputConfig.Format = &OutputFormat{Type: "json_schema", Schema: summarySchema}
 	m, err := s.c.msgs.New(ctx, p)
 	if err != nil {
 		return "", describe(err)
@@ -234,11 +233,11 @@ func buildSummaryPrompt(inc incidents.Incident, ev summaryEvidence) string {
 
 // parseSummary checks the response and renders its JSON as markdown-ish
 // plain text: three labelled paragraphs, next steps as a list.
-func parseSummary(m *anthropic.BetaMessage) (string, error) {
+func parseSummary(m *Response) (string, error) {
 	switch m.StopReason {
-	case anthropic.BetaStopReasonRefusal:
+	case StopRefusal:
 		return "", ErrRefused
-	case anthropic.BetaStopReasonMaxTokens:
+	case StopMaxTokens:
 		return "", ErrTooLong
 	}
 	raw := text(m)

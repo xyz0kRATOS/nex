@@ -130,5 +130,9 @@ bound the worst case. Watch usage in the Claude Console.
 - Ask has no memory between questions.
 - The model sees at most the bounded slices of data the tools return; very
   broad questions get partial answers.
-- The Anthropic Go SDK adds about 20 MB to the server binary (idle memory is
-  unchanged).
+- nex talks to the Messages API with a small built-in HTTP client
+  (`internal/server/ai/messages.go`, API version `2026-10-21`) rather than the
+  Anthropic Go SDK, which would double the server binary. Like the SDKs, it
+  retries 408/409/429/5xx and connection errors twice with backoff, honouring
+  `retry-after` and `x-should-retry`; `server.ai.timeout` bounds the whole
+  call, retries included.

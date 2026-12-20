@@ -10,8 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/anthropics/anthropic-sdk-go/v2"
-
 	"github.com/xyz0kRATOS/nex/internal/analysis"
 	"github.com/xyz0kRATOS/nex/internal/config"
 	"github.com/xyz0kRATOS/nex/internal/server/incidents"
@@ -22,16 +20,19 @@ import (
 type fakeMessages struct {
 	replies []string // JSON BetaMessage bodies; the last one repeats
 	err     error
-	reqs    []anthropic.BetaMessageNewParams
+	reqs    []Request
 }
 
-func (f *fakeMessages) New(_ context.Context, p anthropic.BetaMessageNewParams) (*anthropic.BetaMessage, error) {
-	f.reqs = append(f.reqs, p)
+func (f *fakeMessages) New(_ context.Context, p *Request) (*Response, error) {
+	// Deep-copy so later mutation by the caller can't change what was sent.
+	cp := *p
+	cp.Messages = append([]Message(nil), p.Messages...)
+	f.reqs = append(f.reqs, cp)
 	if f.err != nil {
 		return nil, f.err
 	}
 	body := f.replies[min(len(f.reqs), len(f.replies))-1]
-	var m anthropic.BetaMessage
+	var m Response
 	if err := json.Unmarshal([]byte(body), &m); err != nil {
 		return nil, err
 	}
@@ -156,7 +157,7 @@ func TestSummarize(t *testing.T) {
 			t.Errorf("request lacks %s: %s", want, req)
 		}
 	}
-	if b := f.reqs[0].Betas; len(b) != 1 || b[0] != anthropic.AnthropicBetaServerSideFallback2026_07_01 {
+	if b := f.reqs[0].Betas; len(b) != 1 || b[0] != "server-side-fallback-2026-07-01" {
 		t.Errorf("betas = %v", b)
 	}
 }
@@ -186,11 +187,11 @@ func TestParseSummaryFailures(t *testing.T) {
 
 func TestDescribeErrors(t *testing.T) {
 	cases := map[error]string{
-		&anthropic.Error{StatusCode: 401}:  "rejected the API key",
-		&anthropic.Error{StatusCode: 429}:  "rate limited",
-		&anthropic.Error{StatusCode: 400}:  "check server.ai.model",
-		&anthropic.Error{StatusCode: 529}:  "unavailable",
-		&anthropic.Error{StatusCode: 418}:  "HTTP 418",
+		&APIError{StatusCode: 401}:         "rejected the API key",
+		&APIError{StatusCode: 429}:         "rate limited",
+		&APIError{StatusCode: 400}:         "check server.ai.model",
+		&APIError{StatusCode: 529}:         "unavailable",
+		&APIError{StatusCode: 418}:         "HTTP 418",
 		context.DeadlineExceeded:           "timed out",
 		errors.New("dial tcp: secret-ish"): "could not reach",
 	}
@@ -206,7 +207,7 @@ func TestDescribeErrors(t *testing.T) {
 	cfg := testCfg()
 	cfg.Model, cfg.Effort = "claude-haiku-4-5", ""
 	p := NewClient(nil, cfg).params("s", nil)
-	if len(p.Betas) != 0 || p.OutputConfig.Effort != "" {
+	if len(p.Betas) != 0 || p.OutputConfig != nil || p.Fallbacks != nil {
 		t.Errorf("params = %+v", p)
 	}
 	_ = http.StatusOK
@@ -217,7 +218,7 @@ func TestDescribeErrors(t *testing.T) {
 // fakeTools records calls and returns canned results.
 type fakeTools struct{ calls []string }
 
-func (f *fakeTools) Defs() []anthropic.BetaToolUnionParam { return defs() }
+func (f *fakeTools) Defs() []Tool { return defs() }
 
 func (f *fakeTools) Call(_ context.Context, name string, input json.RawMessage) (string, []analysis.Link, error) {
 	f.calls = append(f.calls, name+" "+string(input))
@@ -320,7 +321,7 @@ func TestAskTokenBudget(t *testing.T) {
 }
 
 func TestAskErrors(t *testing.T) {
-	a := NewAsker(NewClient(&fakeMessages{err: &anthropic.Error{StatusCode: 401}}, testCfg()), &fakeTools{}, testCfg())
+	a := NewAsker(NewClient(&fakeMessages{err: &APIError{StatusCode: 401}}, testCfg()), &fakeTools{}, testCfg())
 	if _, err := a.Ask(context.Background(), "q"); err == nil || !strings.Contains(err.Error(), "API key") {
 		t.Fatalf("api error: %v", err)
 	}

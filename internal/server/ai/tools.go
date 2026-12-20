@@ -11,8 +11,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/anthropics/anthropic-sdk-go/v2"
-
 	"github.com/xyz0kRATOS/nex/internal/analysis"
 	"github.com/xyz0kRATOS/nex/internal/config"
 	"github.com/xyz0kRATOS/nex/internal/server/incidents"
@@ -21,7 +19,7 @@ import (
 
 // ToolSet is what the ask loop can call. Every tool is read-only.
 type ToolSet interface {
-	Defs() []anthropic.BetaToolUnionParam
+	Defs() []Tool
 	// Call runs a tool. The result is text for the model; links point at
 	// the same data in the dashboard.
 	Call(ctx context.Context, name string, input json.RawMessage) (string, []analysis.Link, error)
@@ -142,17 +140,16 @@ var toolDefs = []toolDef{
 }
 
 // Defs returns the tool definitions.
-func (DataTools) Defs() []anthropic.BetaToolUnionParam { return defs() }
+func (DataTools) Defs() []Tool { return defs() }
 
-func defs() []anthropic.BetaToolUnionParam {
-	out := make([]anthropic.BetaToolUnionParam, len(toolDefs))
+func defs() []Tool {
+	out := make([]Tool, len(toolDefs))
 	for i, d := range toolDefs {
-		t := anthropic.BetaToolParam{
+		out[i] = Tool{
 			Name:        d.name,
-			Description: anthropic.String(d.desc),
-			InputSchema: anthropic.BetaToolInputSchemaParam{Properties: d.props, Required: d.required},
+			Description: d.desc,
+			InputSchema: InputSchema{Type: "object", Properties: d.props, Required: d.required},
 		}
-		out[i] = anthropic.BetaToolUnionParam{OfTool: &t}
 	}
 	return out
 }

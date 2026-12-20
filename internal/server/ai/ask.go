@@ -8,8 +8,6 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/anthropics/anthropic-sdk-go/v2"
-
 	"github.com/xyz0kRATOS/nex/internal/analysis"
 	"github.com/xyz0kRATOS/nex/internal/config"
 )
@@ -90,7 +88,7 @@ func (a *Asker) Ask(ctx context.Context, q string) (Answer, error) {
 	out := Answer{ToolCalls: []ToolCall{}, Links: []analysis.Link{}, Model: a.c.Model()}
 	now := a.now().UTC()
 	prompt := "Current time: " + now.Format(time.RFC3339) + "\n\n<question>\n" + q + "\n</question>"
-	msgs := []anthropic.BetaMessageParam{anthropic.NewBetaUserMessage(anthropic.NewBetaTextBlock(prompt))}
+	msgs := []Message{UserMessage(TextBlock(prompt))}
 	tools := a.tools.Defs()
 	seen := map[string]bool{}
 	last, reason := "", ""
@@ -110,9 +108,9 @@ func (a *Asker) Ask(ctx context.Context, q string) (Answer, error) {
 		p := a.c.params(askSystem, msgs)
 		p.Tools = tools
 		// Cache the growing conversation, so each step re-reads it cheaply.
-		p.CacheControl = anthropic.NewBetaCacheControlEphemeralParam()
+		p.CacheControl = Ephemeral()
 		if final {
-			p.ToolChoice = anthropic.BetaToolChoiceUnionParam{OfNone: &anthropic.BetaToolChoiceNoneParam{}}
+			p.ToolChoice = &ToolChoice{Type: "none"}
 			if step > 1 {
 				p.Messages = appendText(msgs, finalNudge)
 			}
@@ -127,25 +125,25 @@ func (a *Asker) Ask(ctx context.Context, q string) (Answer, error) {
 			last = t
 		}
 		switch m.StopReason {
-		case anthropic.BetaStopReasonRefusal:
+		case StopRefusal:
 			return out, ErrRefused
-		case anthropic.BetaStopReasonToolUse:
+		case StopToolUse:
 			if final {
 				break // tools were not offered; take whatever text there is
 			}
-			msgs = append(msgs, m.ToParam())
+			msgs = append(msgs, m.AsMessage())
 			results := a.runTools(ctx, m, &out, seen)
 			if len(results) == 0 {
 				return out, ErrNoAnswer
 			}
-			msgs = append(msgs, anthropic.NewBetaUserMessage(results...))
+			msgs = append(msgs, UserMessage(results...))
 			continue
-		case anthropic.BetaStopReasonPauseTurn:
+		case StopPauseTurn:
 			if !final {
-				msgs = append(msgs, m.ToParam())
+				msgs = append(msgs, m.AsMessage())
 				continue
 			}
-		case anthropic.BetaStopReasonMaxTokens:
+		case StopMaxTokens:
 			if last == "" {
 				return out, ErrTooLong
 			}
@@ -163,14 +161,13 @@ func (a *Asker) Ask(ctx context.Context, q string) (Answer, error) {
 
 // runTools executes the response's tool calls in order and returns their
 // results (errors are returned to the model as is_error results).
-func (a *Asker) runTools(ctx context.Context, m *anthropic.BetaMessage, out *Answer, seen map[string]bool) []anthropic.BetaContentBlockParamUnion {
-	var results []anthropic.BetaContentBlockParamUnion
-	for _, block := range m.Content {
-		use, ok := block.AsAny().(anthropic.BetaToolUseBlock)
-		if !ok {
+func (a *Asker) runTools(ctx context.Context, m *Response, out *Answer, seen map[string]bool) []Block {
+	var results []Block
+	for _, use := range m.Blocks() {
+		if use.Type != "tool_use" {
 			continue
 		}
-		input := json.RawMessage(use.JSON.Input.Raw())
+		input := use.Input
 		if !json.Valid(input) {
 			input = json.RawMessage("{}")
 		}
@@ -183,10 +180,10 @@ func (a *Asker) runTools(ctx context.Context, m *anthropic.BetaMessage, out *Ans
 				msg = "the query failed" // internal errors stay out of the prompt
 			}
 			call.Error = msg
-			results = append(results, anthropic.NewBetaToolResultBlock(use.ID, msg, true))
+			results = append(results, ToolResultBlock(use.ID, msg, true))
 		} else {
 			call.Bytes = len(res)
-			results = append(results, anthropic.NewBetaToolResultBlock(use.ID, res, false))
+			results = append(results, ToolResultBlock(use.ID, res, false))
 			for _, l := range links {
 				k := l.Type + "|" + l.Label + "|" + l.Params["id"] + l.Params["q"] + l.Params["name"] + l.Params["service"]
 				if !seen[k] && len(out.Links) < 20 {
@@ -202,15 +199,14 @@ func (a *Asker) runTools(ctx context.Context, m *anthropic.BetaMessage, out *Ans
 
 // appendText adds a text block to the last (user) message, without
 // modifying msgs.
-func appendText(msgs []anthropic.BetaMessageParam, s string) []anthropic.BetaMessageParam {
-	out := append([]anthropic.BetaMessageParam(nil), msgs...)
+func appendText(msgs []Message, s string) []Message {
+	out := append([]Message(nil), msgs...)
 	lastMsg := out[len(out)-1]
-	if lastMsg.OfUser == nil {
-		return append(out, anthropic.NewBetaUserMessage(anthropic.NewBetaTextBlock(s)))
+	if lastMsg.Role != "user" {
+		return append(out, UserMessage(TextBlock(s)))
 	}
-	u := *lastMsg.OfUser
-	u.Content = append(append([]anthropic.BetaContentBlockParamUnion(nil), u.Content...), anthropic.NewBetaTextBlock(s))
-	out[len(out)-1] = anthropic.BetaMessageParam{OfUser: &u}
+	lastMsg.Content = append(append([]json.RawMessage(nil), lastMsg.Content...), mustJSON(TextBlock(s)))
+	out[len(out)-1] = lastMsg
 	return out
 }
 
