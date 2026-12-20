@@ -212,3 +212,34 @@ func TestParseByteSize(t *testing.T) {
 		}
 	}
 }
+
+func TestRedactionCoversAllSecrets(t *testing.T) {
+	c := Default()
+	c.Server.AI.APIKey = "sk-ai-secret"
+	c.Server.Auth.BootstrapAdminPassword = "boot-secret"
+	c.Server.Alerts.Channels = map[string]ChannelConfig{
+		"pd":   {Type: ChannelPagerDuty, RoutingKey: "pd-secret"},
+		"hook": {Type: ChannelWebhook, URL: "https://hook.example/url-secret", Secret: "hmac-secret"},
+		"mail": {Type: ChannelEmail, SMTPHost: "smtp.example.com", Password: "smtp-secret", From: "a@b.c", To: []string{"d@e.f"}},
+	}
+	c.Agent.Server.Token = "agent-secret"
+	c.Agent.Collectors.Prometheus.Targets = []ScrapeTarget{{URL: "http://x:1/metrics", BearerToken: "scrape-secret"}}
+	c.Agent.Redaction.HashSalt = "salt-secret"
+	out, err := c.YAML()
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(out)
+	for _, secret := range []string{"sk-ai-secret", "boot-secret", "pd-secret", "url-secret", "hmac-secret", "smtp-secret", "agent-secret", "scrape-secret", "salt-secret"} {
+		if strings.Contains(s, secret) {
+			t.Errorf("%s leaked", secret)
+		}
+	}
+	if n := strings.Count(s, redactedValue); n != 9 {
+		t.Errorf("%d redacted values, want 9:\n%s", n, s)
+	}
+	if c.Server.AI.APIKey != "sk-ai-secret" || c.Server.Alerts.Channels["pd"].RoutingKey != "pd-secret" ||
+		c.Agent.Collectors.Prometheus.Targets[0].BearerToken != "scrape-secret" {
+		t.Fatal("Redacted mutated the original config")
+	}
+}

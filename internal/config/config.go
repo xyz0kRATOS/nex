@@ -45,6 +45,55 @@ type ServerConfig struct {
 	Auth      AuthConfig      `yaml:"auth"`
 	Incidents IncidentsConfig `yaml:"incidents"`
 	AI        AIConfig        `yaml:"ai"`
+	Alerts    AlertsConfig    `yaml:"alerts"`
+}
+
+// AlertsConfig controls custom alert rules, uptime checks and notifications.
+type AlertsConfig struct {
+	// Enabled runs rule evaluation, uptime checks and sends notifications.
+	Enabled bool `yaml:"enabled"`
+	// EvalInterval is how often alert rules are evaluated.
+	EvalInterval Duration `yaml:"eval_interval"`
+	// NotifyTimeout bounds one delivery attempt to a channel.
+	NotifyTimeout Duration `yaml:"notify_timeout"`
+	// UptimeHistory is how long uptime check results are kept.
+	UptimeHistory Duration `yaml:"uptime_history"`
+	// Channels defined here, keyed by name. More can be added in the
+	// dashboard; these are read-only there.
+	Channels map[string]ChannelConfig `yaml:"channels"`
+}
+
+// Notification channel types.
+const (
+	ChannelSlack     = "slack"
+	ChannelDiscord   = "discord"
+	ChannelTeams     = "teams"
+	ChannelPagerDuty = "pagerduty"
+	ChannelEmail     = "email"
+	ChannelWebhook   = "webhook"
+)
+
+// ChannelConfig is one notification destination.
+type ChannelConfig struct {
+	Type string `yaml:"type" json:"type"` // slack, discord, teams, pagerduty, email, webhook
+	// Incidents sends detected incidents (opened/resolved) to this channel.
+	// Rules and uptime checks name their channels themselves.
+	Incidents bool `yaml:"incidents" json:"incidents"`
+	// URL is the incoming webhook URL (slack, discord, teams, webhook), or an
+	// Events API override for pagerduty (e.g. the EU endpoint).
+	URL string `yaml:"url" json:"url,omitempty" secret:"true"`
+	// RoutingKey is the PagerDuty Events API v2 integration key.
+	RoutingKey string `yaml:"routing_key" json:"routing_key,omitempty" secret:"true"`
+	// Secret signs generic webhook bodies (X-Nex-Signature, HMAC-SHA256).
+	Secret string `yaml:"secret" json:"secret,omitempty" secret:"true"`
+	// SMTP settings for email.
+	SMTPHost string   `yaml:"smtp_host" json:"smtp_host,omitempty"`
+	SMTPPort int      `yaml:"smtp_port" json:"smtp_port,omitempty"` // 0: 587 (starttls), 465 (tls), 25 (none)
+	SMTPTLS  string   `yaml:"smtp_tls" json:"smtp_tls,omitempty"`   // starttls (default), tls, none
+	Username string   `yaml:"username" json:"username,omitempty"`
+	Password string   `yaml:"password" json:"password,omitempty" secret:"true"`
+	From     string   `yaml:"from" json:"from,omitempty"`
+	To       []string `yaml:"to" json:"to,omitempty"`
 }
 
 // AIConfig enables the optional Claude-powered features: incident summaries
@@ -100,6 +149,9 @@ type ServiceDetection struct {
 type HTTPConfig struct {
 	Listen string    `yaml:"listen"`
 	TLS    TLSConfig `yaml:"tls"`
+	// PublicURL is the dashboard's external address (e.g.
+	// https://nex.example.com), used for links in notifications. Optional.
+	PublicURL string `yaml:"public_url"`
 	// TrustedProxies lists reverse proxies (IPs or CIDRs) whose
 	// X-Forwarded-For header is believed when finding the client address,
 	// e.g. for login rate limiting. Empty: the connection's address is used.
@@ -259,6 +311,13 @@ func Default() Config {
 			AI: AIConfig{
 				Model: "claude-opus-5-5", Effort: "medium", Timeout: Duration(90 * time.Second), MaxTokens: 8192,
 				AutoSummaries: true, AskMaxSteps: 8, AskTokenBudget: 200000, UserRequestsPerHour: 30,
+			},
+			Alerts: AlertsConfig{
+				Enabled:       true,
+				EvalInterval:  Duration(time.Minute),
+				NotifyTimeout: Duration(10 * time.Second),
+				UptimeHistory: Duration(7 * day),
+				Channels:      map[string]ChannelConfig{},
 			},
 		},
 		Agent: AgentConfig{

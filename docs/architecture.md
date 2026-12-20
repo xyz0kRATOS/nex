@@ -25,6 +25,7 @@ nex has two programs: **nex-agent**, which runs on every host, and
  │ HTTP :8080: REST API, SSE live tail, embedded dashboard      │
  │ background: rollups, retention, health scores, incident      │
  │ detection → correlation → timeline → root-cause hints        │
+ │ alert rules, uptime checks → silences → notification queue   │
  └──────────────────────────────────────────────────────────────┘
 ```
 
@@ -69,6 +70,9 @@ internal/
     slo/        SLO definitions, budget and burn-rate evaluation
     logmetric/  log-based metrics counted at ingest
     ai/         optional Claude summaries and "ask your data" (read-only tools)
+    alerts/     alert rules, silences, notification routing and log
+      notify/   Slack, Discord, Teams, PagerDuty, email, webhook delivery
+    uptime/     HTTP(S)/TCP uptime checks and their results
   agent/        agent wiring, self metrics, /stats
     collector/  host, docker, filetail, prom (Prometheus scraping), eventlog (Windows)
     hostinfo/   host identity (also from a container via /hostfs)
@@ -108,7 +112,9 @@ use it as their `HEALTHCHECK` because the distroless base has no shell or curl.
 <data_dir>/meta.db                      resources, services, metric series, error
                                         fingerprints, events, users, sessions, tokens,
                                         incidents, saved searches, dashboards, SLOs,
-                                        log-metric definitions
+                                        log-metric definitions, alert channels/
+                                        rules/silences, notification log, uptime
+                                        checks and results
 <data_dir>/logs/logs-YYYYMMDD.db        log records + FTS5 full-text index
 <data_dir>/spans/spans-YYYYMMDD.db      spans + one summary row per trace
 <data_dir>/metrics/metrics-YYYYMMDD.db  raw metric points

@@ -47,8 +47,8 @@ func (a *API) registerObjects(mux *http.ServeMux) {
 	mux.Handle("DELETE /api/v1/log-metrics/{id}", admin(h(a.deleteLogMetric)))
 }
 
-// requireUser admits signed-in sessions only (not tokens) and requires JSON
-// on writes, so cross-site forms can't forge them.
+// requireUser admits signed-in sessions only (not tokens: 401) and requires
+// JSON on every write, DELETE included, so cross-site forms can't forge them.
 func (a *API) requireUser(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p, ok := a.principal(r)
@@ -64,7 +64,8 @@ func (a *API) requireUser(next http.Handler) http.Handler {
 	})
 }
 
-// requireAdmin is requireUser for admins.
+// requireAdmin is requireUser for admins (403 for other users): configuration
+// changes can't be made with API tokens.
 func (a *API) requireAdmin(next http.Handler) http.Handler {
 	return a.requireUser(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if p, _ := r.Context().Value(principalKey{}).(Principal); p.User == nil || p.User.Role != auth.RoleAdmin {

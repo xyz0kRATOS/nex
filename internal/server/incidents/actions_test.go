@@ -208,3 +208,30 @@ func TestSummarizeNowStoresAndKeepsOnFailure(t *testing.T) {
 		m.summarize(&Incident{ID: 1, Status: StatusResolved}, m.now())
 	}
 }
+
+func TestManualResolveAndReopenNotify(t *testing.T) {
+	ctx := context.Background()
+	m, inc := testManager(t, nil)
+	var changes []string
+	m.OnChange = func(change string, got Incident) {
+		if got.ID != inc.ID {
+			t.Errorf("%s: incident %d, want %d", change, got.ID, inc.ID)
+		}
+		if change == ChangeResolved && (got.Status != StatusResolved || got.ResolvedAt == nil) {
+			t.Errorf("resolved notification for %+v", got)
+		}
+		changes = append(changes, change)
+	}
+	if _, err := m.Resolve(ctx, inc.ID, "root@x", ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.Resolve(ctx, inc.ID, "root@x", ""); !isConflict(err) {
+		t.Fatalf("double resolve: %v", err)
+	}
+	if _, err := m.Reopen(ctx, inc.ID, "root@x"); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(changes, ","); got != ChangeResolved+","+ChangeReopened {
+		t.Fatalf("changes = %s", got)
+	}
+}

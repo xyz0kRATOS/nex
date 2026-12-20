@@ -21,7 +21,10 @@ and an explained guess at the root-cause service.
 > live tail, errors, trace waterfalls with critical path and error origins,
 > metrics and infrastructure. It also opens **incidents** automatically, with
 > a rule-based root cause and an evidence timeline
-> ([how it works](docs/incidents.md)). See the [roadmap](#roadmap).
+> ([how it works](docs/incidents.md)), and sends **alerts**: incidents, custom
+> threshold rules on requests, metrics and logs, and HTTP/TCP uptime checks,
+> to Slack, Discord, Teams, PagerDuty, email or webhooks, with silences and
+> maintenance windows ([alerts](docs/alerts.md)). See the [roadmap](#roadmap).
 
 ## Quickstart
 
@@ -116,6 +119,7 @@ nex-server config validate
 - [Dashboard guide](docs/dashboard.md)
 - [Incidents: detection, grouping, root cause](docs/incidents.md)
 - [AI features (optional): incident summaries, ask your data](docs/ai.md)
+- [Alerts: channels, rules, silences, uptime checks](docs/alerts.md)
 - [REST API and search syntax](docs/api.md)
 - [Configuration reference](docs/config.md)
 - [Security notes](docs/security.md)

@@ -11,6 +11,8 @@ import type { AIInfo } from "../api/types";
 
 const NAV = [
   { to: "/incidents", label: "Incidents", icon: "◆" },
+  { to: "/alerts", label: "Alerts", icon: "⚑" },
+  { to: "/uptime", label: "Uptime", icon: "◷" },
   { to: "/services", label: "Services", icon: "◉" },
   { to: "/map", label: "Service map", icon: "⌘" },
   { to: "/logs", label: "Logs", icon: "≡" },

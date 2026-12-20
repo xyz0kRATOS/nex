@@ -25,6 +25,11 @@ session**: API tokens are read-only and get 403. Every `POST` made with a
 session cookie must send `Content-Type: application/json` (415 otherwise),
 which a cross-site HTML form cannot do.
 
+Changing alerting settings (channels, rules, silences, uptime checks) needs an
+**admin session**; tokens get 401 and other users 403. Writes sent with a
+session cookie, `DELETE` included, must use `Content-Type: application/json`
+(CSRF protection).
+
 Errors are JSON: `{"error": "message"}` with a 4xx/5xx status.
 
 ## Time ranges
@@ -114,6 +119,39 @@ Evidence links are `{type, label, params}`. `type` is one of `logs` (`q`),
 `service`), `service` (`name`), `edge` (`parent`, `child`) or `incident`
 (`id`, from `POST /ask`). Range params
 `from`/`to` are in unix milliseconds. See [Incidents](incidents.md).
+
+### Alerts and uptime
+
+See [Alerts](alerts.md) for what the fields mean. "admin" marks endpoints
+that need an admin session; the others need read access. Bodies are JSON
+(at most 64 KiB); validation errors return 400 with a message, unknown ids
+404 and duplicate names 409.
+
+| Method and path | Body / params | Returns |
+|---|---|---|
+| `GET /alerts/channels` | | Channels from `nex.yaml` (`source: config`) and the dashboard (`source: api`), secrets as `<redacted>`. |
+| `POST /alerts/channels` (admin) | `{name, type, url?, routing_key?, secret?, smtp_host?, smtp_port?, smtp_tls?, username?, password?, from?, to?, incidents, enabled?}` | The channel (201). |
+| `PUT /alerts/channels/{name}` (admin) | as above; a secret sent as `<redacted>` keeps the stored one | The channel. Channels from `nex.yaml` can't be changed. |
+| `DELETE /alerts/channels/{name}` (admin) | | 204. |
+| `POST /alerts/channels/{name}/test` (admin) | `{}` | Sends a test notification now: `{ok: true}` or `{ok: false, error}`. |
+| `GET /alerts/rules` | | Rules with `condition` (text), `states` (pending/firing series: key, labels, state, since, value) and `last_eval` (at, error, samples). |
+| `POST /alerts/rules` (admin) | `{name, description?, kind (red, metric, log), service?, operation?, signal?, min_calls?, metric?, labels?, agg?, group_by?, query?, window, op (>, >=, <, <=), threshold, for, severity (info, warning, critical), channels, enabled?}` | The rule (201). |
+| `POST /alerts/rules/preview` (admin) | a rule body | `{samples: [{key, labels, value, match}], condition}` evaluated now, without saving. |
+| `GET /alerts/rules/{id}` | | One rule. |
+| `PUT /alerts/rules/{id}` (admin) | a rule body | The rule. Disabling resolves firing series. |
+| `DELETE /alerts/rules/{id}` (admin) | | 204; firing series are resolved. |
+| `GET /alerts/firing` | | `{rules: [...pending/firing series with rule name and severity], uptime: [...checks that are down or have a certificate warning]}`. |
+| `GET /alerts/silences` | `all=true` to include ended ones | Silences with `active` (muting right now). |
+| `POST /alerts/silences` (admin) | `{comment, kind?, service?, name?, incident_id?, starts_at?, ends_at?, weekly?: {days, start, end, timezone}}` | The silence (201). `starts_at` defaults to now; `ends_at` is required unless `weekly` is set. |
+| `PUT /alerts/silences/{id}` (admin) | as above | The silence. |
+| `DELETE /alerts/silences/{id}` (admin) | | 204. |
+| `GET /alerts/notifications` | `limit (≤1000, default 100)` | The notification log, newest first: time, channel, kind, key, state, title, status (sent, failed, silenced, dropped), error. |
+| `GET /uptime/checks` | | Checks with status (pending, up, down), `consecutive_failures`, `last_error`, `uptime_24h`, `uptime_7d` (0-1, null without results), `avg_latency_ms_24h`, `cert_days_left`. |
+| `POST /uptime/checks` (admin) | `{name, type (http, tcp), target, method?, expect_status?, body_contains?, follow_redirects?, cert_expiry_days?, interval, timeout, failure_threshold, service?, severity, channels, enabled?}` | The check (201). |
+| `GET /uptime/checks/{id}` | | One check. |
+| `PUT /uptime/checks/{id}` (admin) | as above | The check. |
+| `DELETE /uptime/checks/{id}` (admin) | | 204; the check's results are deleted. |
+| `GET /uptime/checks/{id}/results` | `from, to` (default: the last 24 hours) | `points` (≤200 buckets: time, checks, up (0-1), latency_ms of successful checks) and the 20 most recent `failures`. |
 
 ### Logs
 

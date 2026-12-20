@@ -453,3 +453,173 @@ export interface LogCountResult {
   step_seconds: number;
   points: [number, number][];
 }
+
+// ---------------------------------------------------------------- alerting
+
+export type ChannelType = "slack" | "discord" | "teams" | "pagerduty" | "email" | "webhook";
+export type AlertSeverity = "info" | "warning" | "critical";
+
+/** A notification channel. Set secrets come back as "<redacted>". */
+export interface AlertChannel {
+  id?: number;
+  name: string;
+  type: ChannelType;
+  incidents: boolean;
+  url?: string;
+  routing_key?: string;
+  secret?: string;
+  smtp_host?: string;
+  smtp_port?: number;
+  smtp_tls?: "" | "starttls" | "tls" | "none";
+  username?: string;
+  password?: string;
+  from?: string;
+  to?: string[];
+  enabled: boolean;
+  source: "config" | "api";
+  updated_at?: string;
+}
+
+export type RuleKind = "red" | "metric" | "log";
+export type RuleOp = ">" | ">=" | "<" | "<=";
+
+/** The editable part of an alert rule. */
+export interface RuleSpec {
+  name: string;
+  description?: string;
+  kind: RuleKind;
+  service?: string;
+  operation?: string;
+  signal?: string;
+  min_calls?: number;
+  metric?: string;
+  labels?: Record<string, string>;
+  agg?: string;
+  group_by?: string[];
+  query?: string;
+  window: string;
+  op: RuleOp;
+  threshold: number;
+  for: string;
+  severity: AlertSeverity;
+  channels: string[];
+}
+
+export interface RuleState {
+  rule_id: number;
+  key: string;
+  labels?: Record<string, string>;
+  state: "pending" | "firing";
+  since: string;
+  value: number;
+  fired_at?: string;
+  updated_at: string;
+}
+
+export interface RuleSample {
+  key: string;
+  labels?: Record<string, string>;
+  value: number;
+  match: boolean;
+}
+
+export interface AlertRule extends RuleSpec {
+  id: number;
+  enabled: boolean;
+  created_at: string;
+  updated_at: string;
+  condition: string;
+  states: RuleState[];
+  last_eval?: { at: string; error?: string; samples: RuleSample[] };
+}
+
+export interface FiringAlert extends RuleState {
+  rule: string;
+  severity: AlertSeverity;
+}
+
+export interface WeeklyWindow {
+  days: number[];
+  start: string;
+  end: string;
+  timezone: string;
+}
+
+export interface SilenceSpec {
+  comment: string;
+  kind?: "" | "incident" | "rule" | "uptime";
+  service?: string;
+  name?: string;
+  incident_id?: number;
+  weekly?: WeeklyWindow;
+  starts_at?: string;
+  ends_at?: string;
+}
+
+export interface Silence extends SilenceSpec {
+  id: number;
+  starts_at: string;
+  created_by: string;
+  created_at: string;
+  active: boolean;
+}
+
+export interface AlertNotification {
+  id: number;
+  time: string;
+  channel: string;
+  kind: string;
+  key: string;
+  state: string;
+  title: string;
+  status: "sent" | "failed" | "silenced" | "dropped";
+  error?: string;
+}
+
+export interface CheckSpec {
+  name: string;
+  type: "http" | "tcp";
+  target: string;
+  method?: string;
+  expect_status?: number;
+  body_contains?: string;
+  follow_redirects?: boolean;
+  cert_expiry_days?: number;
+  interval: string;
+  timeout: string;
+  failure_threshold: number;
+  service?: string;
+  severity: AlertSeverity;
+  channels: string[];
+}
+
+export interface UptimeCheck extends CheckSpec {
+  id: number;
+  enabled: boolean;
+  status: "pending" | "up" | "down";
+  status_since?: string;
+  consecutive_failures: number;
+  last_check?: string;
+  last_error?: string;
+  cert_expiry?: string;
+  cert_alert: boolean;
+  uptime_24h: number | null;
+  uptime_7d: number | null;
+  avg_latency_ms_24h: number;
+  cert_days_left?: number;
+}
+
+export interface UptimePoint {
+  time: string;
+  checks: number;
+  up: number;
+  latency_ms: number | null;
+}
+
+export interface UptimeResult {
+  time: string;
+  ok: boolean;
+  latency_ms: number;
+  status?: number;
+  error?: string;
+}

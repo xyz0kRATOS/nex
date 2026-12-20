@@ -47,6 +47,11 @@ by underscores. Precedence: defaults < file < environment.
 | `agent.collectors.eventlog.channels` | `NEX_AGENT_COLLECTORS_EVENTLOG_CHANNELS` (comma-separated) |
 | `agent.redaction.emails` | `NEX_AGENT_REDACTION_EMAILS` |
 | `agent.redaction.drop_keys` | `NEX_AGENT_REDACTION_DROP_KEYS` (comma-separated) |
+| `server.http.public_url` | `NEX_SERVER_HTTP_PUBLIC_URL` |
+| `server.alerts.enabled` | `NEX_SERVER_ALERTS_ENABLED` |
+| `server.alerts.eval_interval` | `NEX_SERVER_ALERTS_EVAL_INTERVAL` |
+| `server.alerts.notify_timeout` | `NEX_SERVER_ALERTS_NOTIFY_TIMEOUT` |
+| `server.alerts.uptime_history` | `NEX_SERVER_ALERTS_UPTIME_HISTORY` |
 
 Two extra variables are not config fields:
 
@@ -55,7 +60,8 @@ Two extra variables are not config fields:
 
 Lists of strings are comma-separated. Lists of objects (`agent.collectors.files`,
 `agent.collectors.prometheus.targets`, `agent.integrations`,
-`agent.redaction.custom`) and maps (`agent.resource`, `server.incidents.services`)
+`agent.redaction.custom`) and maps (`agent.resource`, `server.incidents.services`,
+`server.alerts.channels`)
 can only be set in the file.
 
 ## Value formats
@@ -80,9 +86,15 @@ retention values must be at least 1h and satisfy
 `host:port`; each `files` entry needs at least one `include` glob and a known
 `format`; scrape target URLs must be `http://` or `https://` with intervals of
 at least 1s; integration types must be known presets; custom redaction
-patterns must compile (RE2 syntax); and incident sensitivities must be `low`, `medium` or `high` (per-service
-`error_rate` between 0 and 1). See [Incidents](incidents.md) for what the
-detection settings do.
+patterns must compile (RE2 syntax); incident sensitivities must be `low`,
+`medium` or `high` (per-service `error_rate` between 0 and 1);
+`server.http.public_url` must be an absolute http(s) URL;
+`server.alerts.eval_interval` is at least 10s, `notify_timeout` between 1s and
+2m and `uptime_history` at least 1h; and each channel needs a valid name and
+the settings its type requires (for example a webhook `url`, a PagerDuty
+`routing_key`, or an email `smtp_host`, `from` and `to`). See
+[Incidents](incidents.md) for what the detection settings do and
+[Alerts](alerts.md) for channels.
 
 ## AI features
 
@@ -107,8 +119,9 @@ Validation requires `api_key` when `enabled` is true.
 ## Secrets
 
 `server.auth.bootstrap_admin_password`, `server.ai.api_key`, `agent.server.token`,
-`agent.collectors.prometheus.targets[].bearer_token` and
-`agent.redaction.hash_salt` are secrets.
+`agent.collectors.prometheus.targets[].bearer_token`,
+`agent.redaction.hash_salt` and the channel settings `url`, `routing_key`,
+`secret` and `password` under `server.alerts.channels` are secrets.
 `config print` shows them as `<redacted>`. Prefer passing them as environment
 variables (for example from a `.env` file that is not committed) over writing
 them in `nex.yaml`.

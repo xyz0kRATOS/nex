@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/xyz0kRATOS/nex/internal/config"
+	"github.com/xyz0kRATOS/nex/internal/server/alerts"
 	"github.com/xyz0kRATOS/nex/internal/server/auth"
 	"github.com/xyz0kRATOS/nex/internal/server/incidents"
 	"github.com/xyz0kRATOS/nex/internal/server/logmetric"
@@ -25,6 +26,7 @@ import (
 	"github.com/xyz0kRATOS/nex/internal/server/saved"
 	"github.com/xyz0kRATOS/nex/internal/server/slo"
 	"github.com/xyz0kRATOS/nex/internal/server/store"
+	"github.com/xyz0kRATOS/nex/internal/server/uptime"
 )
 
 // SessionCookie is the dashboard session cookie name.
@@ -44,6 +46,8 @@ type API struct {
 	Saved      *saved.Repo
 	SLOs       *slo.Service
 	LogMetrics *logmetric.Registry
+	Alerts     *alerts.Service // optional: alerting endpoints are mounted when set
+	Uptime     *uptime.Service // optional
 	Retention  config.RetentionConfig
 	SessionTTL time.Duration
 	Status     Status
@@ -96,6 +100,7 @@ func (a *API) Register(mux *http.ServeMux) {
 	mux.Handle("GET /api/v1/services/{name}/deploys", read(http.HandlerFunc(a.deploys)))
 	a.registerObjects(mux)
 	a.registerWorkflow(mux)
+	a.registerAlerts(mux)
 }
 
 // ------------------------------------------------------------------- auth ---

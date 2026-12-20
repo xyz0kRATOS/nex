@@ -31,6 +31,7 @@ import (
 	_ "github.com/xyz0kRATOS/nex/internal/otlpgrpc" // zstd compressor for gRPC ingest
 	"github.com/xyz0kRATOS/nex/internal/otlprecv"
 	"github.com/xyz0kRATOS/nex/internal/server/ai"
+	"github.com/xyz0kRATOS/nex/internal/server/alerts"
 	"github.com/xyz0kRATOS/nex/internal/server/api"
 	"github.com/xyz0kRATOS/nex/internal/server/auth"
 	"github.com/xyz0kRATOS/nex/internal/server/incidents"
@@ -40,6 +41,7 @@ import (
 	"github.com/xyz0kRATOS/nex/internal/server/saved"
 	"github.com/xyz0kRATOS/nex/internal/server/slo"
 	"github.com/xyz0kRATOS/nex/internal/server/store"
+	"github.com/xyz0kRATOS/nex/internal/server/uptime"
 	"github.com/xyz0kRATOS/nex/internal/version"
 	"github.com/xyz0kRATOS/nex/internal/webui"
 )
@@ -94,35 +96,6 @@ func Run(ctx context.Context, l config.Loaded, log *slog.Logger) error {
 	in.LogMetrics = logMetrics
 	jb := &jobs{s: st, in: in, agg: agg, au: au, ret: cfg.Retention, log: log.With("component", "jobs")}
 
-	started := time.Now()
-	proc, _ := process.NewProcess(int32(os.Getpid())) //nolint:gosec // pids fit
-	statusFn := func() map[string]any {
-		var ms runtime.MemStats
-		runtime.ReadMemStats(&ms)
-		var rss uint64
-		if proc != nil {
-			if mi, err := proc.MemoryInfo(); err == nil {
-				rss = mi.RSS
-			}
-		}
-		return map[string]any{
-			"version": version.Get(), "uptime_seconds": int64(time.Since(started).Seconds()),
-			"storage_bytes": st.Usage(), "writer": w.Stats(), "ingested": in.Stats(), "aggregator": agg.Stats(),
-			"live_tails": hub.Subscribers(),
-			"process":    map[string]any{"rss_bytes": rss, "heap_bytes": ms.HeapAlloc, "goroutines": runtime.NumGoroutine()},
-		}
-	}
-
-	// Writer runs on its own context so it can drain after listeners stop.
-	writerCtx, stopWriter := context.WithCancel(context.WithoutCancel(ctx))
-	writerDone := make(chan struct{})
-	go func() { w.Run(writerCtx); close(writerDone) }()
-
-	runCtx, stop := context.WithCancel(ctx)
-	defer stop()
-	var wg sync.WaitGroup
-	wg.Go(func() { jb.run(runCtx) })
-
 	engine := query.NewEngine(st)
 	// Optional Claude features (docs/ai.md): off unless enabled with a key.
 	var summarizer incidents.Summarizer
@@ -145,6 +118,46 @@ func Run(ctx context.Context, l config.Loaded, log *slog.Logger) error {
 			Q: engine, Incidents: incMgr.Repo(),
 			Retention: query.Retention{Raw: cfg.Retention.MetricsRaw.Std(), OneMinute: cfg.Retention.Metrics1m.Std()},
 		}, cfg.AI)
+	}
+	alertSvc := alerts.New(st.Meta, engine, alerts.Options{
+		Config: cfg.Alerts, PublicURL: cfg.HTTP.PublicURL, Log: log.With("component", "alerts"),
+		Retention: query.Retention{Raw: cfg.Retention.MetricsRaw.Std(), OneMinute: cfg.Retention.Metrics1m.Std()},
+	})
+	uptimeSvc := uptime.New(st.Meta, alertSvc, cfg.Alerts.UptimeHistory.Std(), log.With("component", "uptime"))
+
+	started := time.Now()
+	proc, _ := process.NewProcess(int32(os.Getpid())) //nolint:gosec // pids fit
+	statusFn := func() map[string]any {
+		var ms runtime.MemStats
+		runtime.ReadMemStats(&ms)
+		var rss uint64
+		if proc != nil {
+			if mi, err := proc.MemoryInfo(); err == nil {
+				rss = mi.RSS
+			}
+		}
+		return map[string]any{
+			"version": version.Get(), "uptime_seconds": int64(time.Since(started).Seconds()),
+			"storage_bytes": st.Usage(), "writer": w.Stats(), "ingested": in.Stats(), "aggregator": agg.Stats(),
+			"live_tails": hub.Subscribers(), "notifications": alertSvc.Stats(),
+			"process": map[string]any{"rss_bytes": rss, "heap_bytes": ms.HeapAlloc, "goroutines": runtime.NumGoroutine()},
+		}
+	}
+
+	// Writer runs on its own context so it can drain after listeners stop.
+	writerCtx, stopWriter := context.WithCancel(context.WithoutCancel(ctx))
+	writerDone := make(chan struct{})
+	go func() { w.Run(writerCtx); close(writerDone) }()
+
+	runCtx, stop := context.WithCancel(ctx)
+	defer stop()
+	var wg sync.WaitGroup
+	wg.Go(func() { jb.run(runCtx) })
+
+	if cfg.Alerts.Enabled {
+		incMgr.OnChange = alertSvc.IncidentChanged // set before the manager runs
+		wg.Go(func() { alertSvc.Run(runCtx) })
+		wg.Go(func() { uptimeSvc.Run(runCtx) })
 	}
 	if cfg.Incidents.Enabled {
 		wg.Go(func() { incMgr.Run(runCtx) })
@@ -200,6 +213,7 @@ func Run(ctx context.Context, l config.Loaded, log *slog.Logger) error {
 	(&api.API{
 		Engine: engine, Auth: au, Store: st, Writer: w, Tail: hub, Incidents: incMgr.Repo(),
 		Saved: saved.New(st.Meta), SLOs: slo.New(st.Meta, engine), LogMetrics: logMetrics,
+		Alerts: alertSvc, Uptime: uptimeSvc,
 		Retention: cfg.Retention, SessionTTL: cfg.Auth.SessionTTL.Std(), Status: statusFn,
 		Log: log.With("component", "api"), TrustedProxies: proxies,
 		IncidentMgr: incMgr, AI: aiInfo, Summarizer: summarizer, Asker: asker, AIRequestsPerHour: cfg.AI.UserRequestsPerHour,

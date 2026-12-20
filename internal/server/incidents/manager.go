@@ -35,8 +35,21 @@ const (
 	muteWindow = 24 * time.Hour
 )
 
+// Incident changes reported to Manager.OnChange.
+const (
+	ChangeOpened   = "opened"
+	ChangeResolved = "resolved" // by detection or by hand
+	ChangeReopened = "reopened" // by hand
+)
+
 // Manager runs detection and maintains incidents.
 type Manager struct {
+	// OnChange, if set, is called after an incident is opened, resolved or
+	// reopened and saved (ChangeOpened, ChangeResolved, ChangeReopened). It
+	// runs on the detection goroutine, or the API request's for changes made
+	// by hand, so it must return quickly. Set it before Run.
+	OnChange func(change string, inc Incident)
+
 	repo       *Repo
 	s          *store.Store
 	q          *query.Engine
@@ -153,9 +166,23 @@ func (m *Manager) Tick(ctx context.Context, now time.Time) error {
 		} else if resolved[inc] {
 			m.log.Info("incident resolved", "id", inc.ID, "title", inc.Title)
 		}
+		m.notify(opened, resolved[inc], inc)
 	}
 	m.openN = n
 	return nil
+}
+
+// notify reports an opened and/or resolved incident to OnChange.
+func (m *Manager) notify(opened, resolved bool, inc *Incident) {
+	if m.OnChange == nil {
+		return
+	}
+	if opened {
+		m.OnChange(ChangeOpened, *inc)
+	}
+	if resolved {
+		m.OnChange(ChangeResolved, *inc)
+	}
 }
 
 // OpenCount is the number of open incidents after the last evaluation.
@@ -648,6 +675,7 @@ func (m *Manager) Resolve(ctx context.Context, id int64, actor, note string) (In
 	m.summarize(&inc, m.now())
 	delete(m.summed, id)
 	m.log.Info("incident resolved by hand", "id", id)
+	m.notify(false, true, &inc)
 	return inc, nil
 }
 
@@ -662,5 +690,8 @@ func (m *Manager) Reopen(ctx context.Context, id int64, actor string) (Incident,
 	}
 	m.openN++
 	m.log.Info("incident reopened", "id", id)
+	if m.OnChange != nil {
+		m.OnChange(ChangeReopened, inc)
+	}
 	return inc, nil
 }

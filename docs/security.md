@@ -114,6 +114,26 @@ Off by default (`server.ai.enabled: false`). When you enable them:
   TLS (`agent.server.insecure: false`, the default) for agents outside a
   private network.
 
+## Alerting and uptime checks
+
+- Only admins (dashboard session) can create or change notification
+  channels, alert rules, silences and uptime checks; API tokens can't.
+- **Uptime checks and webhook channels make the server send requests** to
+  addresses an admin chooses, including private networks and cloud metadata
+  endpoints (this is deliberate: checking internal services is a main use).
+  Treat the admin role as granting network access from the server. Check
+  errors report the status code or connection error, never response bodies;
+  channel deliveries never follow redirects.
+- Channel secrets (webhook URLs, PagerDuty keys, SMTP passwords, signing
+  secrets) are never returned by the API or logged, and delivery errors never
+  include the URL. Channels added in the dashboard are stored in plain text
+  in `meta.db`, because nex needs them to send.
+- Notification text that comes from telemetry is escaped for Slack and sent
+  with mentions disabled to Discord, so a log line can't page `@everyone`.
+  Email headers are stripped of line breaks.
+- Generic webhooks can be signed (HMAC-SHA256 over timestamp and body); see
+  [Alerts](alerts.md#generic-webhook-format).
+
 ## Container users
 
 - nex-server runs as the distroless `nonroot` user (UID 65532).
