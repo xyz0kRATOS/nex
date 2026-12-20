@@ -142,6 +142,7 @@ nex-server config validate
 - [Configuration reference](docs/config.md)
 - [Scaling: ingest quotas, cardinality limits, trace sampling](docs/scaling.md)
 - [Storage backends: the telemetry storage interface](docs/storage-backends.md)
+- [Backup and restore](docs/backup.md)
 - [Security notes](docs/security.md)
 - Benchmarks: [agent](docs/benchmarks/agent.md), [server](docs/benchmarks/server.md)
 - [Development](docs/development.md)

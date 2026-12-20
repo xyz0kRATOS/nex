@@ -72,6 +72,14 @@ which only the Writer calls.
 | `EventReader` | `Events` | events, deploy checks, health |
 | `Maintenance` | `KV`, `SetKV`, `Oldest`, `DropExpired`, `PruneFingerprints`, `PruneEvents`, `Usage`, `Ping`, `Close` | jobs, status, readiness |
 
+Backends may also implement optional capabilities that callers
+type-assert for. `store.Backupper` (`BackupFiles`, `SnapshotFile`,
+`SchemaVersions`, `Dir`) is how [backups](backup.md) take consistent
+per-file snapshots while ingest continues; the SQLite backend implements it
+with SQLite's online backup API. A ClickHouse backend would omit it (the
+backup endpoint then answers 501) and rely on ClickHouse's own backups, with
+`meta.db` still backed up as a file.
+
 See the doc comments in `internal/server/store/backend.go` for the exact
 contract of each method. Conventions:
 

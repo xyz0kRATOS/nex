@@ -67,6 +67,7 @@ internal/
     ingest/     OTLP -> rows, per-minute RED / edge / metric aggregation
     query/      search syntax and the read-side engine
     api/        REST API, sessions, live tail
+    backup/     backup archives (write, verify, restore) and rotation
     promapi/    Prometheus-compatible query API and PromQL subset (Grafana)
     auth/       tokens, users, sessions, first-run bootstrap
     incidents/  detection job, incident grouping and lifecycle, storage
@@ -140,6 +141,11 @@ dashboards, saved searches, SLO and log-metric definitions, uptime checks)
 stays in `meta.db` behind its own repositories whatever the backend. See
 [Storage backends](storage-backends.md) for the interface and what a
 ClickHouse backend would need.
+
+A running server holds an exclusive lock on `<data_dir>/nex.lock`, so a
+second server (or `nex-server restore`) can't use the same directory;
+`nexctl` and `nex-server backup` don't need it and work alongside. Backups
+copy each file with SQLite's online backup API ([Backup and restore](backup.md)).
 
 Retention drops a whole file once its period is older than the configured
 retention. Rollup timestamps are unix seconds; raw points are unix
