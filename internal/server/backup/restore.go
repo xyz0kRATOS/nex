@@ -113,6 +113,9 @@ func Restore(ctx context.Context, r io.Reader, dataDir string, opt RestoreOption
 	if err := checkSchemas(m, staging, opt.SchemaVersions); err != nil {
 		return nil, err
 	}
+	if err := matchOwner(dataDir, staging); err != nil {
+		return nil, fmt.Errorf("set the owner of the restored files: %w", err)
+	}
 
 	res := &RestoreResult{Manifest: m}
 	if len(existing) > 0 {
