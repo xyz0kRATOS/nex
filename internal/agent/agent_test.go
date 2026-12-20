@@ -7,8 +7,10 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -38,6 +40,7 @@ func testConfig(t *testing.T, server string) config.Config {
 	a.Server = config.AgentServer{Endpoint: server, Token: "tok", Insecure: true}
 	a.Receivers.OTLP.GRPCListen, a.Receivers.OTLP.HTTPListen = freeAddr(t), freeAddr(t)
 	a.Collectors.Docker.Enabled = false
+	a.Collectors.EventLog.Enabled = false // other tests write to the Application log
 	a.Collectors.Host.Interval = config.Duration(100 * time.Millisecond)
 	a.Pipeline.BatchMaxWait = config.Duration(100 * time.Millisecond)
 	a.Resource = map[string]string{"deployment.environment": "test"}
@@ -166,4 +169,62 @@ func TestWithOverrides(t *testing.T) {
 	if otlpx.Get(attrs, "host.name") != "web-1" || otlpx.Get(attrs, "env") != "prod" || otlpx.Get(attrs, "os.type") != "linux" || len(attrs) != 3 {
 		t.Fatalf("attrs = %v", attrs)
 	}
+}
+
+// TestAgentRedactsAndScrapes checks that OTLP received from local apps is
+// redacted before export and that configured scrape targets are collected.
+func TestAgentRedactsAndScrapes(t *testing.T) {
+	srv, err := otlptest.Start("127.0.0.1:0", "tok")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Stop()
+	exporter := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, "# TYPE jobs_total counter\njobs_total 7\n")
+	}))
+	defer exporter.Close()
+
+	cfg := testConfig(t, srv.Addr)
+	cfg.Agent.Collectors.Host.Enabled = false
+	cfg.Agent.Collectors.Prometheus.Targets = []config.ScrapeTarget{{URL: exporter.URL + "/metrics", Service: "jobs"}}
+	cfg.Agent.Collectors.Prometheus.Interval = config.Duration(time.Second)
+	stop := start(t, cfg)
+	defer func() { _ = stop() }()
+
+	body := `{"resourceLogs":[{"resource":{"attributes":[{"key":"service.name","value":{"stringValue":"app"}}]},
+		"scopeLogs":[{"logRecords":[{"body":{"stringValue":"login password=hunter2 ok"},
+		"attributes":[{"key":"http.request.header.authorization","value":{"stringValue":"Bearer abc"}}]}]}]}]}`
+	resp, err := http.Post("http://"+cfg.Agent.Receivers.OTLP.HTTPListen+"/v1/logs", "application/json", strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("receiver status %d", resp.StatusCode)
+	}
+
+	waitFor(t, "redacted log at the server", func() bool { return srv.Counts().LogRecords > 0 })
+	lr := srv.Logs()[0].ResourceLogs[0].ScopeLogs[0].LogRecords[0]
+	if got := lr.Body.GetStringValue(); got != "login password=[REDACTED:password] ok" {
+		t.Errorf("body = %q", got)
+	}
+	if got := otlpx.Get(lr.Attributes, "http.request.header.authorization"); got != "[REDACTED]" {
+		t.Errorf("authorization = %q", got)
+	}
+
+	waitFor(t, "scraped metrics at the server", func() bool {
+		for _, req := range srv.Metrics() {
+			for _, rm := range req.ResourceMetrics {
+				if otlpx.Get(rm.Resource.Attributes, "service.name") != "jobs" {
+					continue
+				}
+				for _, m := range rm.ScopeMetrics[0].Metrics {
+					if m.Name == "jobs_total" {
+						return true
+					}
+				}
+			}
+		}
+		return false
+	})
 }

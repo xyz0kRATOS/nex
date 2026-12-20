@@ -72,7 +72,7 @@ func (c *Collector) follow(ctx context.Context, ct *container) {
 	emit := func(stream string, done []logparse.Line) {
 		now := time.Now()
 		for _, l := range done {
-			batch = append(batch, logparse.Parse(l.Text).ToOTLP(l.Time, now, streamAttr[stream]))
+			batch = append(batch, logparse.ParseAs(ct.format, l.Text).ToOTLP(l.Time, now, streamAttr[stream]))
 			if l.Time.After(newest) {
 				newest = l.Time
 			}

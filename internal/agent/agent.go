@@ -10,6 +10,8 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -18,12 +20,16 @@ import (
 	commonpb "go.opentelemetry.io/proto/otlp/common/v1"
 
 	"github.com/xyz0kRATOS/nex/internal/agent/collector/docker"
+	"github.com/xyz0kRATOS/nex/internal/agent/collector/eventlog"
 	"github.com/xyz0kRATOS/nex/internal/agent/collector/filetail"
 	"github.com/xyz0kRATOS/nex/internal/agent/collector/host"
+	"github.com/xyz0kRATOS/nex/internal/agent/collector/prom"
 	"github.com/xyz0kRATOS/nex/internal/agent/exporter"
 	"github.com/xyz0kRATOS/nex/internal/agent/hostinfo"
+	"github.com/xyz0kRATOS/nex/internal/agent/integrations"
 	"github.com/xyz0kRATOS/nex/internal/agent/pipeline"
 	"github.com/xyz0kRATOS/nex/internal/agent/receiver"
+	"github.com/xyz0kRATOS/nex/internal/agent/redact"
 	"github.com/xyz0kRATOS/nex/internal/agent/spool"
 	"github.com/xyz0kRATOS/nex/internal/cli"
 	"github.com/xyz0kRATOS/nex/internal/config"
@@ -82,22 +88,48 @@ func Run(ctx context.Context, l config.Loaded, log *slog.Logger) error {
 		log.Warn("agent.server.token is empty; the server will reject telemetry once ingestion auth is enabled")
 	}
 
-	pipe := pipeline.New(pipeline.Config{
+	redactor, err := redact.New(cfg.Redaction)
+	if err != nil {
+		return fmt.Errorf("redaction: %w", err)
+	}
+	pcfg := pipeline.Config{
 		MaxItems: cfg.Pipeline.BatchMaxItems,
 		MaxWait:  cfg.Pipeline.BatchMaxWait.Std(),
-	}, exp, sp, log.With("component", "pipeline"))
+	}
+	if redactor != nil {
+		pcfg.Processor = redactor // applies to collectors and the OTLP receiver alike
+	}
+	pipe := pipeline.New(pcfg, exp, sp, log.With("component", "pipeline"))
 
 	self := newSelfMonitor(pipe, hostAttrs, 30*time.Second, log)
 	collectors := []collector{self}
 	cc := cfg.Collectors
+	presetFiles, presetTargets := integrations.Expand(cfg.Integrations, runtime.GOOS)
+	files := append(slices.Clone(cc.Files), presetFiles...)
 	if cc.Host.Enabled {
 		collectors = append(collectors, host.New(cc.Host, pipe, hostAttrs, log.With("component", "host")))
 	}
+	var dockerC *docker.Collector
 	if cc.Docker.Enabled {
-		collectors = append(collectors, docker.New(cc.Docker, pipe, hostAttrs, cfg.DataDir, log.With("component", "docker")))
+		dockerC = docker.New(cc.Docker, pipe, hostAttrs, cfg.DataDir, log.With("component", "docker"))
+		collectors = append(collectors, dockerC)
 	}
-	if len(cc.Files) > 0 {
-		collectors = append(collectors, filetail.New(cc.Files, pipe, hostAttrs, cfg.DataDir, log.With("component", "files")))
+	if len(files) > 0 {
+		collectors = append(collectors, filetail.New(files, pipe, hostAttrs, cfg.DataDir, log.With("component", "files")))
+	}
+	if len(cc.Prometheus.Targets)+len(presetTargets) > 0 || (dockerC != nil && cc.Prometheus.DockerDiscovery) {
+		var discover prom.Discoverer
+		if dockerC != nil {
+			discover = dockerTargets(dockerC)
+		}
+		pc, err := prom.New(cc.Prometheus, presetTargets, pipe, hostAttrs, discover, "nex-agent/"+version.Version, log.With("component", "prometheus"))
+		if err != nil {
+			return err
+		}
+		collectors = append(collectors, pc)
+	}
+	if cc.EventLog.Enabled && eventlog.Supported {
+		collectors = append(collectors, eventlog.New(cc.EventLog, pipe, hostAttrs, cfg.DataDir, log.With("component", "eventlog")))
 	}
 	if cfg.Receivers.OTLP.Enabled {
 		collectors = append(collectors, &receiverRunner{receiver.New(cfg.Receivers.OTLP, pipe, hostAttrs, log.With("component", "otlp"))})
@@ -142,6 +174,7 @@ func Run(ctx context.Context, l config.Loaded, log *slog.Logger) error {
 			"collectors": names,
 			"process":    self.Latest(),
 			"pipeline":   pipe.Stats(),
+			"redactions": redactor.Count(),
 		})
 	})
 	wg.Go(func() {
@@ -159,6 +192,22 @@ func Run(ctx context.Context, l config.Loaded, log *slog.Logger) error {
 	st := pipe.Stats()
 	log.Info("pipeline flushed", "sent", st.Sent, "spooled_batches", st.Spool.Batches, "dropped_items", st.DroppedItems)
 	return fatal
+}
+
+// dockerTargets adapts the Docker collector's container list for scrape
+// discovery.
+func dockerTargets(d *docker.Collector) prom.Discoverer {
+	return func() []prom.Container {
+		list := d.Containers()
+		out := make([]prom.Container, len(list))
+		for i, c := range list {
+			out[i] = prom.Container{
+				ID: c.ID, Name: c.Name, Labels: c.Labels, IPs: c.IPs, Ports: c.Ports,
+				HostNet: c.HostNet, Resource: c.Resource,
+			}
+		}
+		return out
+	}
 }
 
 type receiverRunner struct{ r *receiver.Receiver }

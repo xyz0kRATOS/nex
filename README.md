@@ -112,6 +112,7 @@ nex-server config validate
 - [Architecture](docs/architecture.md)
 - [Connecting your applications (OpenTelemetry, log/trace linking)](docs/instrumentation.md)
 - [Agent: what it collects, delivery guarantees, running it](docs/agent.md)
+- [Integrations: nginx, Caddy, PostgreSQL, MySQL, Redis](docs/integrations.md)
 - [Dashboard guide](docs/dashboard.md)
 - [Incidents: detection, grouping, root cause](docs/incidents.md)
 - [REST API and search syntax](docs/api.md)

@@ -66,9 +66,11 @@ internal/
     auth/       tokens, users, sessions, first-run bootstrap
     incidents/  detection job, incident grouping and lifecycle, storage
   agent/        agent wiring, self metrics, /stats
-    collector/  host, docker, filetail
+    collector/  host, docker, filetail, prom (Prometheus scraping), eventlog (Windows)
     hostinfo/   host identity (also from a container via /hostfs)
-    logparse/   severity, JSON, trace IDs, multi-line joining
+    integrations/ presets: log paths, parsers, metrics endpoints, Docker images
+    logparse/   severity, JSON, trace IDs, multi-line joining, nginx/postgres/... formats
+    redact/     secret and PII masking before export
     pipeline/   batching, backoff, spill to spool
     spool/      on-disk buffer
     exporter/   OTLP/gRPC client

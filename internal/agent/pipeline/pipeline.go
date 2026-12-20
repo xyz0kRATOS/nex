@@ -80,6 +80,16 @@ type Config struct {
 	QueueSize  int           // encoded batches held in memory before spilling to disk
 	MinBackoff time.Duration
 	MaxBackoff time.Duration
+	// Processor, if set, rewrites logs and spans (e.g. redaction) in the
+	// producer's goroutine before they are queued, so every source — the
+	// collectors and the OTLP receiver — goes through it.
+	Processor Processor
+}
+
+// Processor modifies telemetry in place before it is batched.
+type Processor interface {
+	Logs(rl []*logspb.ResourceLogs)
+	Traces(rs []*tracepb.ResourceSpans)
 }
 
 type input struct {
@@ -150,6 +160,9 @@ func (p *Pipeline) AddLogs(ctx context.Context, rl []*logspb.ResourceLogs) error
 			n += len(s.GetLogRecords())
 		}
 	}
+	if n > 0 && p.cfg.Processor != nil {
+		p.cfg.Processor.Logs(rl)
+	}
 	return p.add(ctx, input{sig: Logs, logs: rl, items: n})
 }
 
@@ -173,6 +186,9 @@ func (p *Pipeline) AddTraces(ctx context.Context, rs []*tracepb.ResourceSpans) e
 		for _, s := range r.GetScopeSpans() {
 			n += len(s.GetSpans())
 		}
+	}
+	if n > 0 && p.cfg.Processor != nil {
+		p.cfg.Processor.Traces(rs)
 	}
 	return p.add(ctx, input{sig: Traces, traces: rs, items: n})
 }

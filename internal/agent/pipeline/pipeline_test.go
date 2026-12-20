@@ -14,6 +14,7 @@ import (
 	commonpb "go.opentelemetry.io/proto/otlp/common/v1"
 	logspb "go.opentelemetry.io/proto/otlp/logs/v1"
 	resourcepb "go.opentelemetry.io/proto/otlp/resource/v1"
+	tracepb "go.opentelemetry.io/proto/otlp/trace/v1"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/xyz0kRATOS/nex/internal/agent/spool"
@@ -226,4 +227,36 @@ func mustEncodeLogs(t *testing.T, body string) []byte {
 		t.Fatal(err)
 	}
 	return b
+}
+
+type upperProcessor struct{ traces int }
+
+func (upperProcessor) Logs(rl []*logspb.ResourceLogs) {
+	for _, r := range rl {
+		for _, s := range r.ScopeLogs {
+			for _, lr := range s.LogRecords {
+				lr.Body = &commonpb.AnyValue{Value: &commonpb.AnyValue_StringValue{StringValue: "processed"}}
+			}
+		}
+	}
+}
+
+func (u *upperProcessor) Traces([]*tracepb.ResourceSpans) { u.traces++ }
+
+func TestProcessorRunsBeforeExport(t *testing.T) {
+	exp := &fakeExporter{}
+	proc := &upperProcessor{}
+	p, _, stop := newPipeline(t, exp, Config{MaxItems: 1, MaxWait: time.Hour, Processor: proc})
+	defer stop()
+	_ = p.AddLogs(context.Background(), logs("secret"))
+	eventually(t, func() bool { _, r := exp.count(); return r == 1 }, "not delivered")
+	exp.mu.Lock()
+	defer exp.mu.Unlock()
+	if exp.bodies["processed"] != 1 || exp.bodies["secret"] != 0 {
+		t.Fatalf("bodies = %v", exp.bodies)
+	}
+	_ = p.AddTraces(context.Background(), []*tracepb.ResourceSpans{{ScopeSpans: []*tracepb.ScopeSpans{{Spans: []*tracepb.Span{{}}}}}})
+	if proc.traces != 1 {
+		t.Fatal("trace processor not called")
+	}
 }

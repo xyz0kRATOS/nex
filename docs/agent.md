@@ -6,9 +6,10 @@ nex-server over OTLP/gRPC.
 ```
  your apps ──OTLP──▶ receiver ─┐
  host metrics ──────────────────┤
- Docker stats/logs/events ──────┼─▶ pipeline ─▶ exporter ─▶ nex-server
- log files ─────────────────────┘     │  ▲
-                                      ▼  │
+ Docker stats/logs/events ──────┤
+ log files ─────────────────────┼─▶ redaction ─▶ pipeline ─▶ exporter ─▶ nex-server
+ Prometheus /metrics ───────────┤                  │  ▲
+ Windows Event Log ─────────────┘                  ▼  │
                                   disk spool (when the server is slow or down)
 ```
 
@@ -19,6 +20,9 @@ nex-server over OTLP/gRPC.
 | **Host metrics** | on, every 10s | CPU utilization by mode, load average (Linux), memory, filesystem usage, disk and network I/O, uptime. OpenTelemetry names (`system.*`). |
 | **Docker** | on, every 10s | Per-container CPU (cores and % of limit), memory (% of limit), network and disk I/O, uptime, restarts. Logs from every running container. Lifecycle events: start, exit code, OOM kill, restart, health status. |
 | **Log files** | off | Lines from files matching `agent.collectors.files[].include` globs. |
+| **Prometheus** | on for labelled containers | `/metrics` endpoints you list in `agent.collectors.prometheus.targets`, plus Docker containers labelled `nex.scrape=true`. See [Prometheus scraping](#prometheus-scraping). |
+| **Windows Event Log** | on (Windows only) | The Application and System channels; Security on request. See [Windows Event Log](#windows-event-log). |
+| **Integrations** | off | Presets for nginx, Caddy, PostgreSQL, MySQL and Redis: their log files with the right parser, plus their metrics endpoint. See [integrations.md](integrations.md). |
 | **OTLP receiver** | on, loopback | Anything your apps send with an OpenTelemetry SDK, on `127.0.0.1:4317` (gRPC) and `127.0.0.1:4318` (HTTP). |
 | **Self metrics** | on, every 30s | The agent's own RSS, CPU, spool size and drop counters (`nex.agent.*`). |
 
@@ -34,6 +38,13 @@ Every log line, from Docker or a file, goes through the same parser:
   `trace_id`/`traceId` keys and W3C `traceparent` values, so logs link to traces.
 - **Multi-line records** (Java stack traces, Go panics, Python tracebacks) are
   joined into one record.
+- **Known formats** get a dedicated parser: nginx access/error logs become
+  `http.request.method`, `url.path`, `http.response.status_code`,
+  `http.server.request.duration` and friends; PostgreSQL, MySQL and Redis
+  log lines get their level, pid and timestamp. Docker containers pick the
+  parser from their image (`nginx`, `postgres`, `redis`, `mysql`/`mariadb`,
+  `caddy`, ...) or from the `nex.log.format` label; files use
+  `agent.collectors.files[].format`. See [integrations.md](integrations.md#log-parsers).
 
 ### Service names for containers
 
@@ -46,6 +57,13 @@ Every log line, from Docker or a file, goes through the same parser:
 The Compose project becomes `service.namespace` (override with `nex.namespace`).
 Add the label `nex.collect=false` to a container to exclude it entirely.
 
+| Label | Effect |
+|---|---|
+| `nex.service` / `nex.namespace` | Override `service.name` / `service.namespace` |
+| `nex.collect=false` | Ignore the container |
+| `nex.log.format` | Log parser: `auto`, `nginx`, `postgres`, `mysql`, `redis`, `caddy` |
+| `nex.scrape=true` | Scrape its Prometheus metrics (see below) |
+
 ### Where logs resume after a restart
 
 - **Docker:** the agent stores the timestamp of the last shipped line per
@@ -56,6 +74,174 @@ Add the label `nex.collect=false` to a container to exclude it entirely.
   first 1 KiB, so a restart resumes in the same file and a replaced file
   starts over. Rotation by rename, `copytruncate` and deleted files are all
   handled. Pre-existing files start at the end on first run.
+
+## Prometheus scraping
+
+The agent scrapes Prometheus text-format endpoints (OpenMetrics text is also
+accepted) and ships the samples as OTLP metrics:
+
+| Prometheus type | OTLP |
+|---|---|
+| counter | monotonic cumulative Sum (OpenMetrics `_created` samples are dropped) |
+| gauge, untyped/unknown, info, stateset | Gauge |
+| histogram | cumulative explicit-bucket Histogram (`le` buckets become bounds) |
+| summary | Gauge `<name>` with a `quantile` attribute, plus `<name>_sum` and `<name>_count` as cumulative Sums (nex does not store OTLP summaries) |
+| gaugehistogram | each sample as a Gauge |
+
+Metric names are kept exactly as exposed (`http_requests_total` stays
+`http_requests_total`) and labels become data point attributes. `NaN` and
+infinite samples are skipped. A counter's start time is when the agent first
+saw the series; a value that goes down starts a new series (a reset).
+
+Every scrape also reports `up` (1 or 0), `scrape_duration_seconds` and
+`scrape_samples_scraped`, so a target that is down is visible in nex.
+
+```yaml
+agent:
+  collectors:
+    prometheus:
+      interval: 30s             # default per target
+      timeout: 10s
+      max_response_bytes: 4MiB  # larger bodies fail the scrape
+      sample_limit: 50000       # more samples fail the scrape
+      docker_discovery: true
+      targets:
+        - url: http://localhost:9100/metrics
+          service: node-exporter       # service.name (default: host:port)
+          interval: 15s
+          labels: {env: prod}          # added as resource attributes
+        - url: https://10.0.0.5:9443/metrics
+          bearer_token_file: /etc/nex/scrape.token   # re-read every scrape
+          tls:
+            ca_file: /etc/nex/ca.pem
+            # cert_file/key_file for mTLS, server_name, insecure_skip_verify
+        - url: http://localhost:8080/nginx_status
+          format: nginx_stub_status    # converted to nginx.* metrics
+```
+
+`bearer_token` can be set inline instead of `bearer_token_file`; it is a
+secret and shows as `<redacted>` in `config print`. Scrapes ignore
+`HTTP_PROXY`, run at most four at a time and are spread over the interval.
+The resource is `service.name` plus `service.instance.id` (the target's
+`host:port`) and this host's attributes.
+
+### Scraping Docker containers
+
+With `docker_discovery: true` (the default) and the Docker collector enabled,
+containers opt in with labels:
+
+| Label | Default | |
+|---|---|---|
+| `nex.scrape` | | `true` to scrape |
+| `nex.scrape.port` | the only exposed port | port to scrape |
+| `nex.scrape.path` | `/metrics` | |
+| `nex.scrape.scheme` | `http` | or `https` |
+| `nex.scrape.interval` | `agent.collectors.prometheus.interval` | e.g. `15s` |
+| `nex.scrape.network` | first network alphabetically | network whose IP to use |
+| `nex.scrape.format` | `prometheus` | or `nginx_stub_status` |
+
+```yaml
+services:
+  api:
+    image: acme/api
+    labels:
+      nex.scrape: "true"
+      nex.scrape.port: "9090"
+```
+
+The metrics carry the container's resource (service name, container id and
+image), so they line up with its logs. The agent connects to the container's
+IP on the Docker network (`127.0.0.1` for `network_mode: host`), so it must be
+able to reach that network: a binary on the Linux host can; an agent in a
+container must share the network (or run with `network_mode: host`). On Docker
+Desktop (Windows, macOS) container IPs are not reachable from the host;
+publish the port and add a static target instead.
+
+## Windows Event Log
+
+On Windows the agent subscribes to the channels in
+`agent.collectors.eventlog.channels` (default `Application` and `System`). The
+setting is ignored on other platforms.
+
+```yaml
+agent:
+  collectors:
+    eventlog:
+      enabled: true
+      channels: [Application, System, Security, Microsoft-Windows-PowerShell/Operational]
+```
+
+- **Messages** are rendered with each publisher's message table, as Event
+  Viewer shows them. If the provider is not installed, the body is the
+  provider, event id and the raw insertion strings.
+- **Severity:** Critical → FATAL (`CRITICAL`), Error → ERROR, Warning → WARN,
+  Information → INFO, Verbose → DEBUG. Security events (level 0) are
+  `AUDIT_FAILURE` (WARN) or `AUDIT_SUCCESS` (INFO).
+- **Attributes:** `winlog.channel`, `winlog.provider.name`, `winlog.event_id`,
+  `winlog.record_id`, `winlog.level`, `winlog.task`, `winlog.opcode`,
+  `winlog.keywords`, `winlog.computer`, `winlog.user.sid`, `process.pid`,
+  `thread.id`, and up to 32 event data fields as `winlog.event_data.<Name>`.
+- **Service:** each channel is its own service, `eventlog-<channel>` (for
+  example `eventlog-system`).
+- **Resume:** a bookmark per channel is saved in `<data_dir>/eventlog.json`;
+  after a restart the agent continues after the last shipped event. The first
+  run starts with new events only.
+- **Security channel:** reading it needs an administrator account or
+  LocalSystem (the default for a service). Without rights the agent logs a
+  warning and keeps retrying; other channels are unaffected.
+
+## Sensitive data redaction
+
+Before anything leaves the host, the agent masks secrets in log bodies, log
+attributes and span attributes (including span events, links and status
+messages). This applies to every source: Docker and file logs, the Event Log
+and OTLP received from your applications. Metrics are not touched.
+
+| Rule | Default | Matches | Becomes |
+|---|---|---|---|
+| `passwords` | on | `password=…`, `"passwd": "…"`, `pwd: …`, `secret=…`, `client_secret`; `scheme://user:pass@host` | `password=[REDACTED:password]` |
+| `bearer_tokens` | on | `Authorization: Bearer …`/`Basic …`; `token=`, `access_token=`, `api_key=`, `x-api-key:`, `session_id=` … | `[REDACTED:token]` |
+| `jwts` | on | `eyJ….eyJ….…` | `[REDACTED:jwt]` |
+| `api_keys` | on | GitHub (`ghp_`, `github_pat_`), GitLab (`glpat-`), Slack (`xox?-`), Stripe (`sk_live_`), Google (`AIza`), OpenAI/Anthropic-style `sk-`, npm, SendGrid, Hugging Face | `[REDACTED:api_key]` |
+| `aws_keys` | on | `AKIA…`/`ASIA…` key ids; `aws_secret_access_key=…` | `[REDACTED:aws_key]` |
+| `credit_cards` | on | 13-19 digit numbers (spaces or dashes allowed) starting with 2-6 and passing the Luhn check | `[REDACTED:card]` |
+| `emails` | **off** | `name@example.com` | `[REDACTED:email]` |
+| `ipv4` | **off** | dotted-quad addresses | `[REDACTED:ipv4]` |
+
+Secrets and card numbers are on by default because they are never useful in
+an observability tool. Email and IP addresses are personal data, but they are
+also often what you need to debug, so they are opt-in.
+
+Attributes whose **key** names a secret (`password`, `token`, `api_key`,
+`authorization`, `cookie`, `set-cookie`, … — the whole key or its last dotted
+segment, so `http.request.header.authorization` counts) have their whole value
+replaced with `[REDACTED]`.
+
+```yaml
+agent:
+  redaction:
+    enabled: true
+    emails: true
+    custom:
+      - name: customer-id
+        pattern: 'CUST-[0-9]{6}'         # RE2 syntax
+        replacement: 'CUST-xxxxxx'       # default [REDACTED:<name>]; $1 refers to groups
+    drop_keys: [http.request.body]       # remove these attributes
+    hash_keys: [user.id, enduser.id]     # replace values with sha256:<16 hex>
+    hash_salt: ""                        # secret; set it so hashes can't be looked up
+```
+
+Hashing is pseudonymization: the same value always gives the same hash, so
+you can still group by user; set a `hash_salt` so short values cannot be
+reversed with a dictionary. `/stats` reports how many values were redacted.
+
+**Cost.** Every rule is a precompiled linear-time matcher (Go's RE2 engine or
+a hand-written scanner) behind a cheap substring check, so no input can cause
+catastrophic backtracking. Measured on one core (Ryzen 7 7735HS,
+`go test -bench . -cpu 1 ./internal/agent/redact`), a typical log record with
+three attributes costs about 1-2 µs with the default rules and about the same
+with every rule on: at 2,000 events/s that is well under 1% of one vCPU.
+Custom regexes add their own cost; keep them anchored to something specific.
 
 ## Delivery guarantees
 
@@ -104,9 +290,9 @@ and to any log files it tails.
 
 ### On Windows
 
-The Windows build collects host metrics, log files, OTLP from local apps and
-Docker Desktop containers (via the `//./pipe/docker_engine` named pipe).
-Windows Event Log is not collected yet.
+The Windows build collects host metrics, the Windows Event Log, log files,
+OTLP from local apps and Docker Desktop containers (via the
+`//./pipe/docker_engine` named pipe).
 
 Run it as a service (from an elevated PowerShell):
 
@@ -129,7 +315,7 @@ The health listener (`127.0.0.1:13133` by default) serves:
 | `/healthz` | Liveness |
 | `/readyz` | Readiness (data directory writable) |
 | `/version` | Build info |
-| `/stats` | Collectors, items received/sent per signal, export errors, last error, spool size, drops, process RSS and CPU |
+| `/stats` | Collectors, items received/sent per signal, export errors, last error, spool size, drops, redacted values, process RSS and CPU |
 
 ## Resource use
 

@@ -31,6 +31,14 @@ func redact(v reflect.Value) {
 			}
 		case fv.Kind() == reflect.Struct:
 			redact(fv)
+		case fv.Kind() == reflect.Slice && fv.Type().Elem().Kind() == reflect.Struct && fv.Len() > 0:
+			// Copy first: the receiver's copy shares the backing array.
+			cp := reflect.MakeSlice(fv.Type(), fv.Len(), fv.Len())
+			reflect.Copy(cp, fv)
+			for j := range cp.Len() {
+				redact(cp.Index(j))
+			}
+			fv.Set(cp)
 		}
 	}
 }

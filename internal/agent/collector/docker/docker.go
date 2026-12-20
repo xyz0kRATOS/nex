@@ -5,6 +5,9 @@ import (
 	"errors"
 	"log/slog"
 	"path/filepath"
+	"slices"
+	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -16,6 +19,7 @@ import (
 
 	"github.com/shirou/gopsutil/v4/mem"
 
+	"github.com/xyz0kRATOS/nex/internal/agent/integrations"
 	"github.com/xyz0kRATOS/nex/internal/config"
 	"github.com/xyz0kRATOS/nex/internal/otlpx"
 )
@@ -31,6 +35,9 @@ const (
 	LabelService   = "nex.service"   // overrides service.name
 	LabelNamespace = "nex.namespace" // overrides service.namespace
 	LabelCollect   = "nex.collect"   // "false" excludes the container entirely
+	// LabelLogFormat picks the log parser (nginx, postgres, mysql, redis,
+	// caddy, or auto for the generic one); by default it follows the image.
+	LabelLogFormat = "nex.log.format"
 )
 
 var (
@@ -67,6 +74,13 @@ type container struct {
 	cpuLimit  float64 // cores; 0 = unlimited
 	restarts  int
 	cancel    context.CancelFunc
+	format    string // logparse format for its logs
+
+	// For scrape discovery.
+	labels  map[string]string
+	ips     map[string]string
+	ports   []int
+	hostNet bool
 
 	prevCPU, prevSys uint64
 }
@@ -237,6 +251,20 @@ func (c *Collector) newContainer(info ContainerInfo) *container {
 	case info.HostConfig.CPUQuota > 0 && info.HostConfig.CPUPeriod > 0:
 		limit = float64(info.HostConfig.CPUQuota) / float64(info.HostConfig.CPUPeriod)
 	}
+	ips := map[string]string{}
+	for nw, n := range info.NetworkSettings.Networks {
+		if n.IPAddress != "" {
+			ips[nw] = n.IPAddress
+		}
+	}
+	var ports []int
+	for p := range info.Config.ExposedPorts {
+		num, proto, _ := strings.Cut(p, "/")
+		if n, err := strconv.Atoi(num); err == nil && (proto == "" || proto == "tcp") {
+			ports = append(ports, n)
+		}
+	}
+	sort.Ints(ports)
 	return &container{
 		id: info.ID, name: name,
 		resource:  buildResource(info.ID, name, info.Config.Image, info.Config.Labels, c.hostAttrs),
@@ -244,7 +272,46 @@ func (c *Collector) newContainer(info ContainerInfo) *container {
 		tty:       info.Config.Tty,
 		cpuLimit:  limit,
 		restarts:  info.RestartCount,
+		format:    logFormat(info.Config.Labels[LabelLogFormat], info.Config.Image),
+		labels:    info.Config.Labels,
+		ips:       ips,
+		ports:     ports,
+		hostNet:   info.HostConfig.NetworkMode == "host",
 	}
+}
+
+// logFormat returns the parser for a container: the nex.log.format label if
+// valid, else the integration matching its image, else the generic parser.
+func logFormat(label, image string) string {
+	if label != "" && slices.Contains(config.LogFormats, label) {
+		return label
+	}
+	return integrations.ImageFormat(image)
+}
+
+// Discovered is a followed container, for Prometheus scrape discovery.
+type Discovered struct {
+	ID       string
+	Name     string
+	Labels   map[string]string
+	IPs      map[string]string
+	Ports    []int
+	HostNet  bool
+	Resource *resourcepb.Resource
+}
+
+// Containers lists the containers currently followed.
+func (c *Collector) Containers() []Discovered {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	out := make([]Discovered, 0, len(c.ctrs))
+	for _, ct := range c.ctrs {
+		out = append(out, Discovered{
+			ID: ct.id, Name: ct.name, Labels: ct.labels, IPs: ct.ips, Ports: ct.ports,
+			HostNet: ct.hostNet, Resource: ct.resource,
+		})
+	}
+	return out
 }
 
 // buildResource derives OTel resource attributes for a container. The service

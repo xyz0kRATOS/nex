@@ -40,14 +40,20 @@ by underscores. Precedence: defaults < file < environment.
 | `agent.pipeline.spool_max_bytes` | `NEX_AGENT_PIPELINE_SPOOL_MAX_BYTES` |
 | `server.incidents.enabled` | `NEX_SERVER_INCIDENTS_ENABLED` |
 | `server.incidents.sensitivity` | `NEX_SERVER_INCIDENTS_SENSITIVITY` |
+| `agent.collectors.prometheus.docker_discovery` | `NEX_AGENT_COLLECTORS_PROMETHEUS_DOCKER_DISCOVERY` |
+| `agent.collectors.eventlog.channels` | `NEX_AGENT_COLLECTORS_EVENTLOG_CHANNELS` (comma-separated) |
+| `agent.redaction.emails` | `NEX_AGENT_REDACTION_EMAILS` |
+| `agent.redaction.drop_keys` | `NEX_AGENT_REDACTION_DROP_KEYS` (comma-separated) |
 
 Two extra variables are not config fields:
 
 - `NEX_CONFIG`: path of the config file (see above).
 - `NEX_HOSTNAME`: overrides the host name the agent reports.
 
-Lists of strings are comma-separated. Lists of objects (`agent.collectors.files`)
-and maps (`agent.resource`, `server.incidents.services`) can only be set in the file.
+Lists of strings are comma-separated. Lists of objects (`agent.collectors.files`,
+`agent.collectors.prometheus.targets`, `agent.integrations`,
+`agent.redaction.custom`) and maps (`agent.resource`, `server.incidents.services`)
+can only be set in the file.
 
 ## Value formats
 
@@ -68,14 +74,30 @@ nex-agent  config validate
 Rules include: listen addresses must have a port; TLS needs both files;
 retention values must be at least 1h and satisfy
 `metrics_raw <= metrics_1m <= metrics_1h`; the agent endpoint must be
-`host:port`; each `files` entry needs at least one `include` glob; and
-incident sensitivities must be `low`, `medium` or `high` (per-service
+`host:port`; each `files` entry needs at least one `include` glob and a known
+`format`; scrape target URLs must be `http://` or `https://` with intervals of
+at least 1s; integration types must be known presets; custom redaction
+patterns must compile (RE2 syntax); and incident sensitivities must be `low`, `medium` or `high` (per-service
 `error_rate` between 0 and 1). See [Incidents](incidents.md) for what the
 detection settings do.
 
 ## Secrets
 
-`server.auth.bootstrap_admin_password` and `agent.server.token` are secrets.
+`server.auth.bootstrap_admin_password`, `agent.server.token`,
+`agent.collectors.prometheus.targets[].bearer_token` and
+`agent.redaction.hash_salt` are secrets.
 `config print` shows them as `<redacted>`. Prefer passing them as environment
 variables (for example from a `.env` file that is not committed) over writing
 them in `nex.yaml`.
+
+## Agent data sources and redaction
+
+These `agent` sections are described in detail elsewhere:
+
+| Section | What it does | Docs |
+|---|---|---|
+| `agent.collectors.prometheus` | Scrape `/metrics` endpoints (static targets and labelled Docker containers) | [agent.md](agent.md#prometheus-scraping) |
+| `agent.collectors.eventlog` | Windows Event Log channels | [agent.md](agent.md#windows-event-log) |
+| `agent.collectors.files[].format` | Log parser for a file (`auto`, `nginx`, `postgres`, `mysql`, `redis`, `caddy`) | [integrations.md](integrations.md#log-parsers) |
+| `agent.integrations` | Presets for nginx, Caddy, PostgreSQL, MySQL and Redis | [integrations.md](integrations.md) |
+| `agent.redaction` | Mask secrets and personal data before export | [agent.md](agent.md#sensitive-data-redaction) |
