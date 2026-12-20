@@ -253,6 +253,8 @@ type AuthConfig struct {
 	// co-located agent on first start and write it to this file (the bundled
 	// compose agent reads it from a shared volume).
 	AgentTokenFile string `yaml:"agent_token_file"`
+	// OIDC is single sign-on through an OpenID Connect provider (docs/sso.md).
+	OIDC OIDCConfig `yaml:"oidc"`
 }
 
 // AgentConfig configures nex-agent.
@@ -357,6 +359,7 @@ func Default() Config {
 			Auth: AuthConfig{
 				BootstrapAdminEmail: "admin@localhost",
 				SessionTTL:          Duration(7 * day),
+				OIDC:                defaultOIDC(),
 			},
 			Incidents: IncidentsConfig{Enabled: true, Sensitivity: "medium", Services: map[string]ServiceDetection{}},
 			AI: AIConfig{

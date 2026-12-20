@@ -62,6 +62,12 @@ func load(path string, lookup func(string) (string, bool), readFile func(string)
 	if err := applyEnv(&cfg, lookup); err != nil {
 		return Loaded{}, err
 	}
+	// NEX_OIDC_CLIENT_SECRET is a short alias; the full variable name wins.
+	if v, ok := lookup(OIDCSecretEnv); ok && v != "" {
+		if _, full := lookup("NEX_SERVER_AUTH_OIDC_CLIENT_SECRET"); !full {
+			cfg.Server.Auth.OIDC.ClientSecret = v
+		}
+	}
 	return Loaded{Config: cfg, Source: source}, nil
 }
 

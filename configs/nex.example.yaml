@@ -51,6 +51,36 @@ server:
     # If set, the server creates an ingest token for a co-located agent on
     # first start and writes it here (used by the bundled compose agent).
     agent_token_file: ""
+    # Single sign-on through an OpenID Connect provider (Google, Microsoft
+    # Entra ID, Okta, Keycloak, Authentik...). See docs/sso.md.
+    oidc:
+      enabled: false
+      issuer: "" # e.g. https://accounts.google.com
+      client_id: ""
+      # Prefer the NEX_OIDC_CLIENT_SECRET environment variable.
+      client_secret: ""
+      # Register this callback with the provider. Empty: derived from
+      # server.http.public_url (<public_url>/api/v1/auth/oidc/callback).
+      redirect_url: ""
+      scopes: [openid, email, profile]
+      display_name: SSO # the button reads "Sign in with <display_name>"
+      # Only admit these email domains, e.g. [example.com]. Empty: any.
+      allowed_email_domains: []
+      require_email_verified: true
+      email_claim: email
+      groups_claim: groups
+      # Members of these groups become admins (re-synced at every SSO
+      # login); everyone else gets default_role.
+      admin_groups: []
+      default_role: viewer
+      # Create an account on first SSO login. Off: only users already
+      # linked to this provider can sign in.
+      auto_create: true
+      # Let an SSO identity take over the local account with the same
+      # verified email. Read docs/sso.md before turning this on.
+      link_by_email: false
+      # false: refuse email/password sign-in while SSO is enabled.
+      password_login: true
   incidents:
     # Detect anomalies (error rate, latency, traffic drops, log error bursts,
     # new error signatures, saturation, crashes) and group them into incidents.

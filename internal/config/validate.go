@@ -117,6 +117,7 @@ func (c *Config) ValidateServer() error {
 	if s.Auth.SessionTTL.Std() < 5*time.Minute {
 		errs = append(errs, errors.New("server.auth.session_ttl: must be at least 5m"))
 	}
+	errs = append(errs, s.validateOIDC())
 	return errors.Join(errs...)
 }
 

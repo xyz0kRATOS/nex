@@ -37,6 +37,7 @@ func TestExampleConfigMatchesDefaults(t *testing.T) {
 	want.Agent.Redaction.DropKeys, want.Agent.Redaction.HashKeys = []string{}, []string{}
 	want.Agent.Resource = map[string]string{}
 	want.Server.HTTP.TrustedProxies = []string{}
+	want.Server.Auth.OIDC.AllowedEmailDomains, want.Server.Auth.OIDC.AdminGroups = []string{}, []string{}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("example drifted from defaults:\n got: %+v\nwant: %+v", got, want)
 	}
