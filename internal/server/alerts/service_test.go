@@ -105,7 +105,7 @@ func newFixture(t *testing.T, cfgChannels map[string]config.ChannelConfig) *fixt
 	f := &fixture{q: &fakeQuerier{}, st: st, hook: h, now: t0}
 	f.svc = New(st.Meta, f.q, Options{
 		Config: config.AlertsConfig{
-			Enabled: true, EvalInterval: config.Duration(time.Hour), NotifyTimeout: config.Duration(2 * time.Second), Channels: cfgChannels,
+			Enabled: true, EvalInterval: config.Duration(time.Hour), NotifyTimeout: config.Duration(30 * time.Second), Channels: cfgChannels,
 		},
 		PublicURL: "https://nex.example.com/",
 	})

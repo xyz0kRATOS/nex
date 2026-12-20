@@ -96,6 +96,11 @@ func startServer(t *testing.T) *testServer {
 		resp.Body.Close()
 		return resp.StatusCode == http.StatusOK
 	})
+	// The token file may be written just after /readyz turns OK.
+	waitFor(t, "agent token file", func() bool {
+		fi, err := os.Stat(cfg.Server.Auth.AgentTokenFile)
+		return err == nil && fi.Size() > 0
+	})
 	b, err := os.ReadFile(cfg.Server.Auth.AgentTokenFile)
 	if err != nil {
 		t.Fatalf("agent token not provisioned: %v", err)
@@ -385,7 +390,12 @@ func TestServerEndToEnd(t *testing.T) {
 			Points [][2]float64
 		}
 	}
-	ts.get(t, "/api/v1/metrics/query?name=container.cpu.utilization&from=now-5m&step=10s&agg=max&host=web-*", &m)
+	// Points reach the store asynchronously; wait until both have landed.
+	waitFor(t, "metric points", func() bool {
+		m.Series = nil
+		ts.get(t, "/api/v1/metrics/query?name=container.cpu.utilization&from=now-5m&step=10s&agg=max&host=web-*", &m)
+		return len(m.Series) == 1 && len(m.Series[0].Points) == 2
+	})
 	if m.Resolution != "raw" || len(m.Series) != 1 || len(m.Series[0].Points) != 2 || m.Series[0].Labels["service"] != "payments" {
 		t.Errorf("metric query = %+v", m)
 	}
