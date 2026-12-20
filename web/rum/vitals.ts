@@ -22,9 +22,9 @@ interface Entry {
   interactionId?: number;
 }
 
-type ObserverCtor = new (cb: (list: { getEntries(): Entry[] }) => void) => {
+type ObserverCtor = (new (cb: (list: { getEntries(): Entry[] }) => void) => {
   observe(o: Record<string, unknown>): void;
-};
+}) & { supportedEntryTypes?: readonly string[] };
 
 export interface VitalsTracker {
   /** Current values; LCP and FCP are reported only for the first view. */
@@ -44,12 +44,16 @@ export function trackVitals(PO: ObserverCtor | undefined): VitalsTracker {
   let interactions = 0;
   let hard = true;
 
-  const observe = (type: string, cb: (e: Entry) => void, opts?: Record<string, unknown>) => {
-    if (!PO) return;
+  /** Observes an entry type; false when the browser doesn't support it. */
+  const observe = (type: string, cb: (e: Entry) => void, opts?: Record<string, unknown>): boolean => {
+    if (!PO) return false;
+    // Browsers ignore unsupported types (with a console warning) rather than throw.
+    if (PO.supportedEntryTypes && !PO.supportedEntryTypes.includes(type)) return false;
     try {
       new PO((l) => l.getEntries().forEach(cb)).observe({ type, buffered: true, ...opts });
+      return true;
     } catch {
-      // entry type not supported by this browser
+      return false; // entry type not supported by this browser
     }
   };
 
@@ -57,7 +61,7 @@ export function trackVitals(PO: ObserverCtor | undefined): VitalsTracker {
   observe("paint", (e) => {
     if (e.name === "first-contentful-paint") fcp = e.startTime;
   });
-  observe("layout-shift", (e) => {
+  const layoutShifts = observe("layout-shift", (e) => {
     if (e.hadRecentInput) return;
     cls ??= 0;
     if (win && e.startTime - last < 1000 && e.startTime - first < 5000) win += e.value ?? 0;
@@ -68,6 +72,9 @@ export function trackVitals(PO: ObserverCtor | undefined): VitalsTracker {
     last = e.startTime;
     cls = Math.max(cls, win);
   });
+  // A page that never shifts has a CLS of 0 (the best score): report it, or
+  // the CLS percentiles would only count pages that did shift.
+  if (layoutShifts) cls ??= 0;
   const interaction = (e: Entry) => {
     const id = e.interactionId;
     if (!id) return;

@@ -121,9 +121,10 @@ describe("queue", () => {
 type Cb = (list: { getEntries(): Record<string, unknown>[] }) => void;
 
 /** A PerformanceObserver stand-in: tests emit entries by type. */
-function fakeObserver(unsupported: string[] = []) {
+function fakeObserver(unsupported: string[] = [], supportedEntryTypes?: string[]) {
   const subs = new Map<string, Cb>();
   class PO {
+    static supportedEntryTypes = supportedEntryTypes;
     constructor(private cb: Cb) {}
     observe(o: { type: string }) {
       if (unsupported.includes(o.type)) throw new TypeError("unsupported");
@@ -139,7 +140,7 @@ describe("vitals", () => {
   it("tracks LCP, FCP, CLS and INP", () => {
     const { PO, emit } = fakeObserver();
     const v = trackVitals(PO as never);
-    expect(v.read()).toEqual({});
+    expect(v.read()).toEqual({ cls: 0 }); // no layout shift yet: the best score, not unknown
 
     emit("largest-contentful-paint", { startTime: 900 });
     emit("largest-contentful-paint", { startTime: 1800 });
@@ -195,6 +196,15 @@ describe("vitals", () => {
     expect(subs.has("event")).toBe(false);
     emit("largest-contentful-paint", { startTime: 5 });
     expect(v.read()).toEqual({ lcp: 5 });
+  });
+
+  it("reports no CLS where layout shifts are not supported", () => {
+    // Browsers without layout-shift (Firefox, Safari) don't throw on observe;
+    // they leave it out of supportedEntryTypes.
+    const { PO, subs } = fakeObserver([], ["largest-contentful-paint", "paint", "event"]);
+    const v = trackVitals(PO as never);
+    expect(subs.has("layout-shift")).toBe(false);
+    expect(v.read()).toEqual({});
   });
 });
 
@@ -428,6 +438,25 @@ describe("start", () => {
       ["/orders/:id", "route_change"],
     ]);
     expect(pages[1]?.trace).toBe(second.split("-")[1]);
+  });
+
+  it("reports a route view still loading when the page is hidden", async () => {
+    const a = fakeWindow("/");
+    const rum = start(a.w, opts)!;
+    a.w.history.pushState({}, "", "/orders/123");
+    const view = rum.traceparent().split("-")[1];
+    void a.w.fetch("/api/slow"); // keeps the route view open (pending request)
+    a.hide(); // the visitor leaves before the view settles
+    await vi.advanceTimersByTimeAsync(0); // the unload beacon is all a leaving page sends
+    const routeViews = () => events(a.beacons).filter((e) => e.t === "page" && e.nav === "route_change");
+    expect(routeViews()).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(11_000); // the view's own check must not send it again
+    rum.flush();
+    await vi.runOnlyPendingTimersAsync();
+    const routes = routeViews();
+    expect(routes).toHaveLength(1);
+    expect(routes[0]?.trace).toBe(view);
+    expect(routes[0]?.route).toBe("/orders/:id");
   });
 
   it("uses a custom scrubber and can skip fetch tracking", async () => {
