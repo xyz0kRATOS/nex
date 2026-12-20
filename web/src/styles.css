@@ -1036,3 +1036,64 @@ pre.stack {
     box-shadow: 0 0 0 0 transparent;
   }
 }
+
+/* ---------- alerts & uptime ---------- */
+.inc-info {
+  color: var(--info);
+  border-color: color-mix(in srgb, var(--info) 50%, transparent);
+}
+.form {
+  margin-bottom: 12px;
+}
+.form-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 12px 16px;
+  padding: 12px;
+}
+.form-grid .field.wide {
+  grid-column: 1 / -1;
+}
+.form-grid .inline {
+  display: flex;
+  gap: 6px;
+}
+.form-grid .inline .input {
+  flex: 1;
+  min-width: 0;
+}
+.input.invalid {
+  border-color: var(--err);
+}
+.form-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-top: 1px solid var(--border);
+}
+.form-actions .spacer {
+  flex: 1;
+}
+.check-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+}
+label.check {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  color: var(--text);
+  font-size: 13px;
+}
+.preview {
+  border-top: 1px solid var(--border);
+}
+table.data tr.clickable {
+  cursor: pointer;
+}
+table.data tr.selected td {
+  background: var(--accent-soft);
+}
