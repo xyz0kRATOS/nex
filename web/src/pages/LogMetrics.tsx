@@ -52,6 +52,7 @@ export function LogMetricsPage() {
       {isAdmin && (
         <Panel title="New log metric">
           <form
+            className="stack-narrow"
             style={{
               display: "grid",
               gridTemplateColumns: "200px 1fr auto auto",
@@ -64,8 +65,9 @@ export function LogMetricsPage() {
             }}
           >
             <div className="field">
-              <label>Name (log.…)</label>
+              <label htmlFor="logmetric-name-log">Name (log.…)</label>
               <input
+                id="logmetric-name-log"
                 className="input mono"
                 placeholder="payment_declined"
                 value={f.name}
@@ -73,8 +75,9 @@ export function LogMetricsPage() {
               />
             </div>
             <div className="field">
-              <label>Log search</label>
+              <label htmlFor="logmetric-log-search">Log search</label>
               <input
+                id="logmetric-log-search"
                 className="input mono"
                 placeholder='service:checkout "payment declined"'
                 value={f.query}

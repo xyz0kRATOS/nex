@@ -1,5 +1,4 @@
-// First: must run before uPlot (imported via the router) reads navigator.language.
-import "./lib/intlGuard";
+import "./lib/localeGuard";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";

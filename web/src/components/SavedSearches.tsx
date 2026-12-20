@@ -68,8 +68,14 @@ function SaveForm({ q, isAdmin, onSaved }: { q: string; isAdmin: boolean; onSave
       }}
     >
       <div className="field" style={{ marginBottom: 8 }}>
-        <label>Name</label>
-        <input className="input" autoFocus value={name} onChange={(e) => setName(e.target.value)} />
+        <label htmlFor="saved-name">Name</label>
+        <input
+          id="saved-name"
+          className="input"
+          autoFocus
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+        />
       </div>
       <div className="help" style={{ marginBottom: 8 }}>
         Saves <code>{q || "(everything)"}</code> with the current time range.
@@ -115,9 +121,15 @@ function SavedList({ isAdmin, onOpen }: { isAdmin: boolean; onOpen: () => void }
     <>
       {searches.data.searches.map((s) => (
         <div key={s.id} style={{ display: "flex", gap: 6, alignItems: "center", padding: "4px 0" }}>
-          <a style={{ flex: 1, minWidth: 0 }} className="truncate" title={s.query} onClick={() => open(s)}>
+          <button
+            type="button"
+            style={{ flex: 1, minWidth: 0 }}
+            className="link truncate"
+            title={s.query}
+            onClick={() => open(s)}
+          >
             {s.name}
-          </a>
+          </button>
           {s.shared && <span className="badge">shared</span>}
           <span className="faint">{s.range ? `last ${s.range}` : s.from ? "fixed" : ""}</span>
           {(s.mine || isAdmin) && (

@@ -152,9 +152,13 @@ service:checkout level:>=warn "payment declined" -timeout
 | `host:…`, `container:…` | source host or container |
 | `attr.KEY:VALUE` | attribute equality |
 
-## Themes
+## Themes and small screens
 
 Dark by default; switch in the sidebar. The choice is remembered per browser.
+
+On a phone or a window narrower than 720 px the sidebar becomes a strip of
+links above the page (scroll it sideways), panels stack in one column, and
+wide tables scroll inside their panel.
 
 ## Security
 

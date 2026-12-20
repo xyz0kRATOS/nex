@@ -47,23 +47,27 @@ export function LogsPage() {
         </div>
       }
     >
-      <form className="toolbar" onSubmit={submit}>
-        <input
-          className="input mono"
-          style={{ flex: 1, minWidth: 280 }}
-          placeholder='service:checkout level:>=warn "timeout" -retry'
-          value={draft}
-          onChange={(e) => setDraft(e.target.value)}
-          aria-label="Log query"
-        />
-        <button className="btn primary" type="submit">
-          {live ? "Apply filter" : "Search"}
-        </button>
-        <button className="btn" type="button" onClick={() => setHelp(!help)}>
-          Syntax
-        </button>
+      {/* The saved-search popovers hold their own form: keep them outside this one
+          (nested forms are invalid, and saving submitted the page instead). */}
+      <div className="toolbar">
+        <form className="contents" onSubmit={submit}>
+          <input
+            className="input mono"
+            style={{ flex: 1, minWidth: 280 }}
+            placeholder='service:checkout level:>=warn "timeout" -retry'
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            aria-label="Log query"
+          />
+          <button className="btn primary" type="submit">
+            {live ? "Apply filter" : "Search"}
+          </button>
+          <button className="btn" type="button" onClick={() => setHelp(!help)}>
+            Syntax
+          </button>
+        </form>
         <SavedSearches q={q} />
-      </form>
+      </div>
       {help && <SyntaxHelp />}
       {live ? (
         <LiveTail key={q} q={q} onFilter={(nq) => setSearch({ q: nq })} />
@@ -198,7 +202,12 @@ function LogTable({ logs, onFilter }: { logs: Row[]; onFilter: (q: string) => vo
 
 function LogDetail({ log, onFilter }: { log: Row; onFilter: (q: string) => void }) {
   const rows: [string, React.ReactNode][] = [["time", new Date(log.time).toISOString()]];
-  rows.push(["service", <a onClick={() => onFilter(`service:${log.service}`)}>{log.service}</a>]);
+  rows.push([
+    "service",
+    <button type="button" className="link" onClick={() => onFilter(`service:${log.service}`)}>
+      {log.service}
+    </button>,
+  ]);
   if (log.resource?.host) rows.push(["host", log.resource.host]);
   if (log.resource?.container_name) rows.push(["container", log.resource.container_name]);
   if (log.trace_id)
@@ -208,16 +217,23 @@ function LogDetail({ log, onFilter }: { log: Row; onFilter: (q: string) => void 
         <Link to="/traces/$id" params={{ id: log.trace_id }} search={{}}>
           {log.trace_id}
         </Link>{" "}
-        · <a onClick={() => onFilter(`trace_id:${log.trace_id}`)}>all logs of this trace</a>
+        ·{" "}
+        <button type="button" className="link" onClick={() => onFilter(`trace_id:${log.trace_id}`)}>
+          all logs of this trace
+        </button>
       </span>,
     ]);
   if (log.span_id) rows.push(["span_id", log.span_id]);
   if (log.fingerprint)
     rows.push([
       "signature",
-      <a onClick={() => onFilter(`service:${log.service} fp:${log.fingerprint}`)}>
+      <button
+        type="button"
+        className="link"
+        onClick={() => onFilter(`service:${log.service} fp:${log.fingerprint}`)}
+      >
         same error ({log.fingerprint})
-      </a>,
+      </button>,
     ]);
   for (const [k, v] of Object.entries(log.attributes ?? {})) rows.push([`attr.${k}`, v]);
   return (

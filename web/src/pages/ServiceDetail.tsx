@@ -279,7 +279,7 @@ export function ServiceDetailPage() {
       </div>
 
       <div
-        className="grid"
+        className="grid stack-narrow"
         style={{ gridTemplateColumns: "minmax(0, 2fr) minmax(280px, 1fr)", marginBottom: 12 }}
       >
         <ErrorOrigins name={name} r={r} refetchInterval={refetchInterval} />

@@ -40,3 +40,5 @@ Thumbs.db
 
 # Local compose overrides (docs/deploy.md)
 /compose.override.yaml
+# e2e screenshots (scripts/e2e/ui.sh)
+/.e2e-shots/

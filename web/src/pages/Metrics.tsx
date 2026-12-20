@@ -92,7 +92,10 @@ export function MetricsPage() {
 
   return (
     <Page title="Metrics">
-      <div style={{ display: "grid", gridTemplateColumns: "280px 1fr", gap: 12, alignItems: "start" }}>
+      <div
+        className="stack-narrow"
+        style={{ display: "grid", gridTemplateColumns: "280px 1fr", gap: 12, alignItems: "start" }}
+      >
         <Panel title="Metrics" bodyClass="">
           <div style={{ padding: 8 }}>
             <input

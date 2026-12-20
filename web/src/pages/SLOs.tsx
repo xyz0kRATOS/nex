@@ -180,8 +180,9 @@ function SLOForm({ initial, onDone }: { initial?: SLO; onDone: () => void }) {
         }}
       >
         <div className="field">
-          <label>Service</label>
+          <label htmlFor="slo-service">Service</label>
           <select
+            id="slo-service"
             className="select"
             value={f.service}
             onChange={(e) => setF({ ...f, service: e.target.value })}
@@ -193,8 +194,9 @@ function SLOForm({ initial, onDone }: { initial?: SLO; onDone: () => void }) {
           </select>
         </div>
         <div className="field">
-          <label>Operation (optional)</label>
+          <label htmlFor="slo-operation-optional">Operation (optional)</label>
           <input
+            id="slo-operation-optional"
             className="input"
             list="slo-ops"
             value={f.operation}
@@ -207,8 +209,9 @@ function SLOForm({ initial, onDone }: { initial?: SLO; onDone: () => void }) {
           </datalist>
         </div>
         <div className="field">
-          <label>Kind</label>
+          <label htmlFor="slo-kind">Kind</label>
           <select
+            id="slo-kind"
             className="select"
             value={f.kind}
             onChange={(e) => setF({ ...f, kind: e.target.value as SLO["kind"] })}
@@ -218,8 +221,9 @@ function SLOForm({ initial, onDone }: { initial?: SLO; onDone: () => void }) {
           </select>
         </div>
         <div className="field">
-          <label>Target %</label>
+          <label htmlFor="slo-target">Target %</label>
           <input
+            id="slo-target"
             className="input"
             inputMode="decimal"
             value={f.target}
@@ -228,8 +232,9 @@ function SLOForm({ initial, onDone }: { initial?: SLO; onDone: () => void }) {
         </div>
         {f.kind === "latency" && (
           <div className="field">
-            <label>Threshold (ms)</label>
+            <label htmlFor="slo-threshold-ms">Threshold (ms)</label>
             <input
+              id="slo-threshold-ms"
               className="input"
               inputMode="decimal"
               value={f.threshold_ms}
@@ -238,8 +243,9 @@ function SLOForm({ initial, onDone }: { initial?: SLO; onDone: () => void }) {
           </div>
         )}
         <div className="field">
-          <label>Window</label>
+          <label htmlFor="slo-window">Window</label>
           <select
+            id="slo-window"
             className="select"
             value={f.window_days}
             onChange={(e) => setF({ ...f, window_days: Number(e.target.value) })}
@@ -252,8 +258,13 @@ function SLOForm({ initial, onDone }: { initial?: SLO; onDone: () => void }) {
           </select>
         </div>
         <div className="field">
-          <label>Name (optional)</label>
-          <input className="input" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} />
+          <label htmlFor="slo-name-optional">Name (optional)</label>
+          <input
+            id="slo-name-optional"
+            className="input"
+            value={f.name}
+            onChange={(e) => setF({ ...f, name: e.target.value })}
+          />
         </div>
         <div style={{ display: "flex", gap: 6, alignItems: "end" }}>
           <button className="btn primary" type="submit" disabled={!f.service || save.isPending}>
