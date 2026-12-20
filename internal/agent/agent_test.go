@@ -52,8 +52,37 @@ func start(t *testing.T, cfg config.Config) (cancel func() error) {
 	ctx, c := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- Run(ctx, config.Loaded{Config: cfg}, slog.New(slog.NewTextHandler(io.Discard, nil))) }()
-	// Fail fast with the real reason if the agent exits on its own (e.g. a
-	// port it could not bind), instead of timing out later.
+	// Wait until the agent's listeners accept connections (a fixed sleep
+	// is too short under -race on a loaded runner), and fail fast with the
+	// real reason if the agent exits on its own (e.g. a port it could not
+	// bind), instead of timing out later.
+	addrs := []string{cfg.Agent.HealthListen}
+	if r := cfg.Agent.Receivers.OTLP; r.Enabled {
+		addrs = append(addrs, r.GRPCListen, r.HTTPListen)
+	}
+	deadline := time.Now().Add(30 * time.Second)
+	for _, addr := range addrs {
+		for {
+			select {
+			case err := <-done:
+				c()
+				t.Fatalf("agent exited during startup: %v", err)
+			default:
+			}
+			conn, err := net.DialTimeout("tcp", addr, time.Second)
+			if err == nil {
+				_ = conn.Close()
+				break
+			}
+			if time.Now().After(deadline) {
+				c()
+				t.Fatalf("agent not listening on %s: %v", addr, err)
+			}
+			time.Sleep(25 * time.Millisecond)
+		}
+	}
+	// Collectors (file tailers, scrapers) start alongside the listeners;
+	// give them the same head start as before the listener check.
 	select {
 	case err := <-done:
 		c()

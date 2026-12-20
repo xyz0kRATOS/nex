@@ -108,7 +108,7 @@ func startServer(t *testing.T) *testServer {
 	ts.ingestToken = strings.TrimSpace(string(b))
 
 	jar, _ := cookiejar.New(nil)
-	ts.client = &http.Client{Jar: jar, Timeout: 10 * time.Second}
+	ts.client = &http.Client{Jar: jar, Timeout: 30 * time.Second}
 	resp, err := ts.client.Post(ts.base+"/api/v1/auth/login", "application/json",
 		strings.NewReader(`{"email":"admin@localhost","password":"`+adminPassword+`"}`))
 	if err != nil {
@@ -123,7 +123,7 @@ func startServer(t *testing.T) *testServer {
 
 func waitFor(t *testing.T, what string, cond func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := time.Now().Add(30 * time.Second) // generous: -race on a loaded CI runner is slow
 	for time.Now().Before(deadline) {
 		if cond() {
 			return

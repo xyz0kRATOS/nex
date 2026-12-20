@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"github.com/xyz0kRATOS/nex/internal/config"
+	"github.com/xyz0kRATOS/nex/internal/server/audit"
 	"github.com/xyz0kRATOS/nex/internal/server/auth"
 	"github.com/xyz0kRATOS/nex/internal/server/sso"
 	"github.com/xyz0kRATOS/nex/internal/server/sso/ssotest"
@@ -24,11 +26,12 @@ const nexBase = "http://nex.test"
 
 // ssoEnv is a nex API with SSO against a mock provider.
 type ssoEnv struct {
-	t    *testing.T
-	api  *API
-	mux  *http.ServeMux
-	idp  *ssotest.Provider
-	auth *auth.Auth
+	t     *testing.T
+	api   *API
+	mux   *http.ServeMux
+	idp   *ssotest.Provider
+	auth  *auth.Auth
+	audit *audit.Log
 
 	mu     sync.Mutex
 	events []LoginEvent
@@ -51,9 +54,9 @@ func newSSOEnv(t *testing.T, mut func(*config.OIDCConfig)) *ssoEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
-	e := &ssoEnv{t: t, idp: idp, auth: auth.New(st.Meta)}
+	e := &ssoEnv{t: t, idp: idp, auth: auth.New(st.Meta), audit: audit.New(st.Meta)}
 	e.api = &API{
-		Auth: e.auth, SSO: p, SessionTTL: time.Hour,
+		Auth: e.auth, SSO: p, SessionTTL: time.Hour, Audit: e.audit,
 		Log:                   slog.New(slog.NewTextHandler(io.Discard, nil)),
 		PasswordLoginDisabled: !cfg.PasswordLogin,
 	}
@@ -475,5 +478,31 @@ func TestSSOCallbackRateLimited(t *testing.T) {
 	e.refused(e.callback(cb, flow), "too many")
 	if e.idp.TokenRequests() != before {
 		t.Fatal("rate-limited callback still redeemed the code")
+	}
+}
+
+func TestSSOSignInsAreAudited(t *testing.T) {
+	e := newSSOEnv(t, func(c *config.OIDCConfig) { c.AllowedEmailDomains = []string{"example.com"} })
+	u := e.signedIn(e.login("", ann), sso.DefaultNext)
+	e.refused(e.login("", with(ann, "sub", "other", "email", "eve@evil.test")), "domain")
+	p, err := e.audit.List(context.Background(), audit.Filter{Action: audit.ActionLogin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ok, failed bool
+	for _, en := range p.Entries {
+		raw, _ := json.Marshal(en)
+		if strings.Contains(string(raw), "client-secret-value") {
+			t.Fatalf("secret in audit entry: %s", raw)
+		}
+		switch {
+		case en.Outcome == audit.OutcomeSuccess && en.ActorID == u.ID && en.Details["method"] == LoginOIDC:
+			ok = true
+		case en.Outcome == audit.OutcomeFailure && en.Details["method"] == LoginOIDC && strings.Contains(fmt.Sprint(en.Details["reason"]), "evil.test"):
+			failed = true
+		}
+	}
+	if !ok || !failed || len(p.Entries) != 2 {
+		t.Fatalf("audit entries = %+v", p.Entries)
 	}
 }

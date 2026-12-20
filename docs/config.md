@@ -61,6 +61,7 @@ by underscores. Precedence: defaults < file < environment.
 | `server.limits.logs_per_second` | `NEX_SERVER_LIMITS_LOGS_PER_SECOND` |
 | `agent.sampling.probability` | `NEX_AGENT_SAMPLING_PROBABILITY` |
 | `server.rum.enabled` | `NEX_SERVER_RUM_ENABLED` |
+| `server.audit.retention` | `NEX_SERVER_AUDIT_RETENTION` |
 
 Two extra variables are not config fields:
 
@@ -218,6 +219,13 @@ guide with provider examples: [Single sign-on](sso.md).
 | `server.auth.oidc.auto_create` | `true` | Create accounts at first sign-in. |
 | `server.auth.oidc.link_by_email` | `false` | Link an SSO identity to the local account with the same verified email ([why it's off](sso.md#account-linking)). |
 | `server.auth.oidc.password_login` | `true` | `false` refuses email/password sign-in while SSO is enabled ([break glass](sso.md#break-glass)). |
+## Audit log
+
+| Key | Default | Meaning |
+|---|---|---|
+| `server.audit.retention` | `365d` | How long audit entries (sign-ins, user and token changes, every admin change) are kept in `meta.db`. At least `1d`. |
+
+See [Administration](admin.md#audit-log) for what is recorded.
 
 ## Secrets
 
@@ -225,7 +233,8 @@ guide with provider examples: [Single sign-on](sso.md).
 `agent.collectors.prometheus.targets[].bearer_token`,
 `agent.redaction.hash_salt` and the channel settings `url`, `routing_key`,
 `secret` and `password` under `server.alerts.channels` are secrets.
-`config print` shows them as `<redacted>`. Prefer passing them as environment
+`config print` and the dashboard's Admin, Settings page
+([admin.md](admin.md)) show them as `<redacted>`. Prefer passing them as environment
 variables (for example from a `.env` file that is not committed) over writing
 them in `nex.yaml`.
 

@@ -1,4 +1,5 @@
-// Command nexctl manages a nex-server installation: API tokens and users.
+// Command nexctl manages a nex-server installation: API tokens and users,
+// and reads the audit log.
 // It works directly on the server's data directory, so run it where the
 // data lives, e.g.:
 //
@@ -7,6 +8,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -18,6 +20,7 @@ import (
 	"time"
 
 	"github.com/xyz0kRATOS/nex/internal/config"
+	"github.com/xyz0kRATOS/nex/internal/server/audit"
 	"github.com/xyz0kRATOS/nex/internal/server/auth"
 	"github.com/xyz0kRATOS/nex/internal/server/store/sqlite"
 	"github.com/xyz0kRATOS/nex/internal/version"
@@ -46,12 +49,16 @@ Commands:
   user create --email EMAIL [--role admin|viewer] [--password PW]
                                                 create a user (password generated if omitted)
   user passwd --email EMAIL [--password PW]     set a password (generated if omitted)
+  audit list [--actor TEXT] [--action ACTION] [--since 7d|TIME] [--limit N]
+                                                show audit log entries, newest first
   version                                       print build info
 
 RATES are per-second ingest limits for one token, e.g.
   --rate logs=2000,spans=5000,points=10000,bytes=5MiB
 Each value is a number, "unlimited", or "default" (server.limits). Keys left
 out are unchanged on update. Running servers apply changes within 30s.
+
+Changes made with nexctl are recorded in the audit log with actor "nexctl".
 
 The data directory defaults to server.data_dir from nex.yaml (or $NEX_SERVER_DATA_DIR).
 `
@@ -116,6 +123,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 	role := sub.String("role", auth.RoleViewer, "user role: admin or viewer")
 	password := sub.String("password", "", "password (generated if empty)")
 	rate := sub.String("rate", "", "ingest rate limits, e.g. logs=1000,bytes=5MiB")
+	actor := sub.String("actor", "", "audit: entries whose actor contains this text")
+	action := sub.String("action", "", "audit: action, or a prefix such as user or token")
+	since := sub.String("since", "", "audit: entries newer than a duration ago (7d) or an RFC 3339 time")
+	limit := sub.Int("limit", 50, "audit: maximum entries")
 	// Flags may come before or after the positional argument.
 	var pos []string
 	for args := rest[2:]; ; {
@@ -131,6 +142,16 @@ func run(args []string, stdout, stderr io.Writer) int {
 	fail := func(err error) int {
 		fmt.Fprintf(stderr, "nexctl: %v\n", err)
 		return 1
+	}
+	auditLog := audit.New(st.Meta)
+	record := func(action, targetType, targetID string, details map[string]any) {
+		e := audit.Entry{
+			ActorKind: audit.ActorCLI, Actor: cliActor(), Action: action,
+			TargetType: targetType, TargetID: targetID, Details: details,
+		}
+		if err := auditLog.Record(ctx, e); err != nil {
+			fmt.Fprintf(stderr, "nexctl: warning: audit log: %v\n", err)
+		}
 	}
 	switch rest[0] + " " + rest[1] {
 	case "token create":
@@ -166,6 +187,14 @@ func run(args []string, stdout, stderr io.Writer) int {
 				return fail(err)
 			}
 		}
+		details := map[string]any{"name": t.Name, "kind": t.Kind, "prefix": t.Prefix}
+		if *rate != "" {
+			details["rates"] = rates
+		}
+		if isBrowser {
+			details["service"], details["origins"] = t.Service, t.Origins
+		}
+		record(audit.ActionTokenCreate, "token", fmt.Sprint(t.ID), details)
 		if t.Kind == auth.KindBrowser {
 			fmt.Fprintf(stderr, "created browser token %q (id %d). It is public by design (it goes in your page source)\n"+
 				"and can only send browser monitoring data. Add it to your site with:\n"+
@@ -205,6 +234,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		if err := a.SetTokenRates(ctx, fmt.Sprint(cur.ID), rates); err != nil {
 			return fail(err)
 		}
+		record(audit.ActionTokenRates, "token", fmt.Sprint(cur.ID), map[string]any{"name": cur.Name, "prefix": cur.Prefix, "from": cur.Rates, "to": rates})
 		fmt.Fprintf(stdout, "token %d rates: %s (running servers apply this within 30s)\n", cur.ID, formatRates(rates))
 	case "token list":
 		toks, err := a.ListTokens(ctx)
@@ -239,9 +269,11 @@ func run(args []string, stdout, stderr io.Writer) int {
 		if len(pos) != 1 {
 			return fail(errors.New("usage: nexctl token revoke ID|PREFIX"))
 		}
+		tok, _ := a.GetToken(ctx, pos[0])
 		if err := a.RevokeToken(ctx, pos[0]); err != nil {
 			return fail(err)
 		}
+		record(audit.ActionTokenRevoke, "token", pos[0], map[string]any{"name": tok.Name, "kind": tok.Kind, "prefix": tok.Prefix})
 		fmt.Fprintln(stdout, "revoked (running servers stop accepting it within 30s)")
 	case "user create", "user passwd":
 		pw, generated := *password, false
@@ -252,23 +284,75 @@ func run(args []string, stdout, stderr io.Writer) int {
 			generated = true
 		}
 		if rest[1] == "create" {
-			if _, err := a.CreateUser(ctx, *email, pw, *role); err != nil {
+			u, err := a.CreateUser(ctx, *email, pw, *role)
+			if err != nil {
 				return fail(err)
 			}
+			record(audit.ActionUserCreate, "user", fmt.Sprint(u.ID), map[string]any{"email": u.Email, "role": u.Role, "generated": generated})
 			fmt.Fprintf(stderr, "created %s user %s\n", *role, *email)
 		} else if err := a.SetPassword(ctx, *email, pw); err != nil {
 			return fail(err)
 		} else {
+			record(audit.ActionUserPasswordReset, "user", "", map[string]any{"email": strings.ToLower(strings.TrimSpace(*email)), "generated": generated})
 			fmt.Fprintf(stderr, "password updated for %s\n", *email)
 		}
 		if generated {
 			fmt.Fprintln(stdout, pw)
+		}
+	case "audit list":
+		f := audit.Filter{Actor: *actor, Action: *action, Limit: *limit}
+		if *since != "" {
+			if d, err := config.ParseDuration(*since); err == nil {
+				f.Since = time.Now().Add(-d.Std())
+			} else if f.Since, err = time.Parse(time.RFC3339, *since); err != nil {
+				return fail(fmt.Errorf("--since: want a duration (7d) or an RFC 3339 time, got %q", *since))
+			}
+		}
+		page, err := auditLog.List(ctx, f)
+		if err != nil {
+			return fail(err)
+		}
+		tw := tabwriter.NewWriter(stdout, 2, 4, 2, ' ', 0)
+		fmt.Fprintln(tw, "TIME\tACTOR\tIP\tACTION\tTARGET\tOUTCOME\tDETAILS")
+		for _, e := range page.Entries {
+			who := e.Actor
+			if who == "" {
+				who = e.ActorKind
+			}
+			target := strings.Trim(e.TargetType+" "+e.TargetID, " ")
+			details := ""
+			if len(e.Details) > 0 {
+				b, _ := json.Marshal(e.Details)
+				details = string(b)
+			}
+			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", e.TS.Local().Format(time.DateTime), who, dash(e.IP), e.Action, dash(target), e.Outcome, details)
+		}
+		_ = tw.Flush()
+		if page.NextCursor != 0 {
+			fmt.Fprintf(stderr, "(more entries: raise --limit or narrow with --since/--actor/--action)\n")
 		}
 	default:
 		fs.Usage()
 		return 2
 	}
 	return 0
+}
+
+func dash(s string) string {
+	if s == "" {
+		return "-"
+	}
+	return s
+}
+
+// cliActor names nexctl's operator in the audit log.
+func cliActor() string {
+	for _, k := range []string{"USER", "USERNAME"} {
+		if u := os.Getenv(k); u != "" {
+			return "nexctl (" + u + ")"
+		}
+	}
+	return "nexctl"
 }
 
 // parseRates applies "logs=1000,spans=unlimited,bytes=5MiB" on top of cur.

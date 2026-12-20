@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strings"
 
+	"github.com/xyz0kRATOS/nex/internal/server/audit"
 	"github.com/xyz0kRATOS/nex/internal/server/auth"
 	"github.com/xyz0kRATOS/nex/internal/server/sso"
 )
@@ -133,7 +135,9 @@ func (a *API) oidcCallback(w http.ResponseWriter, r *http.Request) {
 		SameSite: http.SameSiteLaxMode, Secure: isHTTPS(r),
 	})
 	a.Log.Info("sso sign-in", "user_id", u.ID, "email", u.Email, "role", u.Role, "client", client)
-	a.loginEvent(r.Context(), LoginEvent{Method: LoginOIDC, Success: true, UserID: u.ID, Email: u.Email, Role: u.Role, Client: client})
+	ev := LoginEvent{Method: LoginOIDC, Success: true, UserID: u.ID, Email: u.Email, Role: u.Role, Client: client}
+	a.loginEvent(r.Context(), ev)
+	a.auditSSO(r, ev)
 	http.Redirect(w, r, res.Next, http.StatusSeeOther)
 }
 
@@ -152,5 +156,20 @@ func (a *API) ssoFail(w http.ResponseWriter, r *http.Request, client string, err
 		a.Log.Error("sso sign-in failed", "err", err, "client", client)
 	}
 	a.loginEvent(r.Context(), ev)
+	a.auditSSO(r, ev)
 	http.Redirect(w, r, ssoErrorPage, http.StatusSeeOther)
+}
+
+// auditSSO records an SSO sign-in attempt in the audit log, the way
+// password sign-ins are recorded in login.
+func (a *API) auditSSO(r *http.Request, ev LoginEvent) {
+	e := a.auditEntry(r, audit.ActionLogin)
+	e.Details = map[string]any{"method": LoginOIDC}
+	if ev.Success {
+		e.ActorKind, e.ActorID, e.Actor = audit.ActorUser, ev.UserID, ev.Email
+	} else {
+		e.Actor, e.Outcome = strings.ToLower(strings.TrimSpace(ev.Email)), audit.OutcomeFailure
+		e.Details["reason"] = ev.Reason
+	}
+	a.record(r, e)
 }

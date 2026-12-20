@@ -81,6 +81,10 @@ server:
       link_by_email: false
       # false: refuse email/password sign-in while SSO is enabled.
       password_login: true
+  audit:
+    # How long the audit log (sign-ins, user/token changes, every admin
+    # change) is kept in meta.db. See docs/admin.md.
+    retention: 365d
   incidents:
     # Detect anomalies (error rate, latency, traffic drops, log error bursts,
     # new error signatures, saturation, crashes) and group them into incidents.

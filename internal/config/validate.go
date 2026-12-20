@@ -118,6 +118,9 @@ func (c *Config) ValidateServer() error {
 		errs = append(errs, errors.New("server.auth.session_ttl: must be at least 5m"))
 	}
 	errs = append(errs, s.validateOIDC())
+	if s.Audit.Retention.Std() < 24*time.Hour {
+		errs = append(errs, errors.New("server.audit.retention: must be at least 1d"))
+	}
 	return errors.Join(errs...)
 }
 

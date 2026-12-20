@@ -629,3 +629,59 @@ export interface UptimeResult {
   status?: number;
   error?: string;
 }
+
+// ---- admin (docs/admin.md)
+
+export interface AdminUser extends User {
+  created_at: string;
+  /** Signed-in (unexpired) sessions. */
+  sessions: number;
+}
+
+export interface TokenRates {
+  logs: number;
+  spans: number;
+  points: number;
+  bytes: number;
+}
+
+export type TokenKind = "ingest" | "read" | "browser";
+
+export interface ApiToken {
+  id: number;
+  name: string;
+  kind: TokenKind;
+  prefix: string;
+  created_at: string;
+  last_used_at: string;
+  revoked: boolean;
+  rates: TokenRates;
+  service?: string;
+  origins?: string[];
+}
+
+export interface AuditEntry {
+  id: number;
+  ts: string;
+  actor_kind: "user" | "token" | "cli" | "anonymous" | "system";
+  actor_id?: number;
+  actor: string;
+  ip?: string;
+  action: string;
+  target_type?: string;
+  target_id?: string;
+  details?: Record<string, unknown>;
+  outcome: "success" | "failure" | "denied";
+}
+
+export interface AuditPage {
+  entries: AuditEntry[];
+  next_cursor?: number;
+}
+
+export interface AdminSettings {
+  config: Record<string, unknown>;
+  config_file: string;
+  build: { version: string; commit: string; date: string; go_version: string; platform: string };
+  status?: Record<string, unknown>;
+}

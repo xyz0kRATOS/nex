@@ -39,6 +39,7 @@ time-series chart to zoom** into that window.
 | **SLOs** | Service level objectives with SLI, error budget left, 1h/6h/24h burn rates and a budget burn-down chart. See [SLOs](slo.md). |
 | **Log-based metrics** | (from Metrics) Define a metric that counts log records matching a search. See [SLOs and log-based metrics](slo.md#log-based-metrics). |
 | **Infrastructure** | Host CPU and memory over time; per-host CPU, memory, total memory, fullest disk and uptime; per-container CPU (share of its limit), memory, share of its memory limit and restart count. |
+| **Admin** | (admins only) Users, API tokens, the audit log and the effective settings. See [Administration](admin.md). |
 
 ## Deploy markers and regressions
 
