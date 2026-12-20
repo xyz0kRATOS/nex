@@ -102,6 +102,10 @@ Optional OpenID Connect sign-in ([Single sign-on](sso.md)):
   (`link_by_email`): with a provider that doesn't own the email domain,
   someone could claim `admin@localhost` or a colleague's address. Even when
   on, only a verified email links, and only to an account not linked yet.
+  `email_verified` is taken to vouch for the `email` claim only: with
+  another `email_claim` (such as `preferred_username`), the value counts as
+  verified only when it equals a verified `email`, so a username someone
+  picked can't pass for a verified address.
 - `require_email_verified` (default on) and `allowed_email_domains` limit
   who gets in; with `auto_create` on and no domain list, anyone the provider
   authenticates becomes a viewer.
@@ -110,10 +114,11 @@ Optional OpenID Connect sign-in ([Single sign-on](sso.md)):
   running sessions.
 - After sign-in the browser only goes to a same-origin path (checked on the
   server; `//host`, `/\host`, control characters, absolute URLs and
-  `/login` are replaced with `/services`).
+  `/login` and `/api/` paths are replaced with `/services`).
 - Failures redirect to `/login?error=sso` without saying which check failed;
   the reason is logged. The callback shares the password login's limit (10 per
   minute per client address); starting a sign-in is limited to 30 per minute.
+  Attempts refused by these limits are not written to the audit log.
 - The client secret (`NEX_OIDC_CLIENT_SECRET`) is redacted from
   `config print`, never logged and never returned by the API.
 - `password_login: false` turns password sign-in off only while SSO is
