@@ -26,6 +26,14 @@ const NAV = [
   { to: "/ask", label: "Ask", icon: "?", ai: true },
 ] as const;
 
+/** Admin pages, shown to admins only (the server enforces access). */
+const ADMIN_NAV = [
+  { to: "/admin/users", label: "Users", icon: "☺" },
+  { to: "/admin/tokens", label: "API tokens", icon: "⚿" },
+  { to: "/admin/audit", label: "Audit log", icon: "☰" },
+  { to: "/admin/settings", label: "Settings", icon: "⚙" },
+] as const;
+
 /** Sidebar shell for all signed-in pages. */
 export function Layout() {
   const [theme, setTheme] = useTheme();
@@ -62,6 +70,16 @@ export function Layout() {
             <span style={{ width: 16, textAlign: "center" }}>{n.icon}</span> {n.label}
           </Link>
         ))}
+        {me.data?.role === "admin" && (
+          <>
+            <div className="nav-section">Admin</div>
+            {ADMIN_NAV.map((n) => (
+              <Link key={n.to} to={n.to} className="nav-link" activeProps={{ className: "nav-link active" }}>
+                <span style={{ width: 16, textAlign: "center" }}>{n.icon}</span> {n.label}
+              </Link>
+            ))}
+          </>
+        )}
         <div className="sidebar-foot">
           <button className="btn" onClick={() => setTheme(theme === "dark" ? "light" : "dark")}>
             {theme === "dark" ? "☀ Light theme" : "☾ Dark theme"}
