@@ -68,5 +68,5 @@ func (a *API) incident(w http.ResponseWriter, r *http.Request) {
 		a.internal(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, inc)
+	a.writeIncident(w, r, inc)
 }

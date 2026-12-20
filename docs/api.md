@@ -20,6 +20,11 @@ metrics needs a **signed-in session** (tokens can't write) and
 ones, SLOs and log metrics are admin-only. Owners may delete their own
 objects and admins any shared one. Read tokens see shared objects only.
 
+Incident actions (acknowledge, assign, notes, resolve, …) need a **dashboard
+session**: API tokens are read-only and get 403. Every `POST` made with a
+session cookie must send `Content-Type: application/json` (415 otherwise),
+which a cross-site HTML form cannot do.
+
 Errors are JSON: `{"error": "message"}` with a 4xx/5xx status.
 
 ## Time ranges
@@ -70,11 +75,44 @@ traffic.
 | Method and path | Params | Returns |
 |---|---|---|
 | `GET /incidents` | `status (open, resolved), from, to, limit (≤500)` | Incidents newest first, each with `root_cause` (name, kind, confidence, summary), services and signals. Without `from`/`to`, the most recent; with them, those overlapping the range. Also `open`: how many are open. |
-| `GET /incidents/{id}` | | One incident: `signals` (service, kind, start, value, baseline, peak, detail), `analysis.root_cause` (summary, confidence, score, reasons, evidence links, other affected services), `analysis.candidates`, `analysis.timeline` (ts, kind, title, detail, evidence links) and an optional `analysis.summary` from a configured summarizer. |
+| `GET /incidents/{id}` | | One incident: `signals` (service, kind, start, value, baseline, peak, detail), `analysis.root_cause` (summary, confidence, score, reasons, evidence links, other affected services), `analysis.candidates`, `analysis.timeline` (ts, kind, title, detail, evidence links), the workflow fields below, `ai_summary` (`text`, `model`, `generated_at`, `error`) when AI summaries are on, and `actions`: the action log (id, ts, actor, kind, body), oldest first. |
+
+Workflow fields on every incident: `acknowledged_at`, `acknowledged_by`,
+`assignee` (`{id, email}`), `postmortem_url`, `resolved_by` (set when resolved
+by hand) and `held_open` (reopened by hand; not auto-resolved).
+
+#### Incident actions
+
+All take a JSON body and return the updated incident (as `GET /incidents/{id}`).
+Errors: 400 invalid input, 403 not allowed, 404 unknown incident, 409 the
+action doesn't apply to the current state (e.g. acknowledging a resolved
+incident).
+
+| Method and path | Body | Who | Notes |
+|---|---|---|---|
+| `GET /users` | | any session | `{"users":[{id, email, role}]}` for the assignee picker. Read-only. |
+| `POST /incidents/{id}/ack` | `{}` | any session | Open incidents only; once. |
+| `POST /incidents/{id}/assign` | `{"user_id": 3}` | any session | `0` or `null` unassigns. |
+| `POST /incidents/{id}/notes` | `{"text": "…"}` | any session | 1–4000 characters of plain text (`**bold**`, `` `code` ``, `- ` lists and http(s) links are rendered; HTML is shown as text). |
+| `POST /incidents/{id}/postmortem` | `{"url": "https://…"}` | any session | Absolute `http`/`https` only, ≤2048 characters. Empty unlinks. |
+| `POST /incidents/{id}/resolve` | `{"note"?: "…"}` | admin | Resolve by hand. See [manual state](incidents.md#working-an-incident). |
+| `POST /incidents/{id}/reopen` | `{}` | admin | Reopen; the incident is then held open until resolved by hand. |
+| `POST /incidents/{id}/summary` | `{}` | any session | Regenerate the AI summary now (when enabled). Once per incident per minute; counts toward the per-user AI limit. 502 if the model call fails. |
+
+### AI
+
+Optional; see [AI features](ai.md). When disabled, the endpoints below
+except `GET /ai` return 404.
+
+| Method and path | Body | Returns |
+|---|---|---|
+| `GET /ai` | | `{enabled, model, auto_summaries}` |
+| `POST /ask` | `{"question": "why did payments fail at 3pm?"}` | `{answer, tool_calls: [{name, input, error?, result_bytes}], links: [evidence links], steps, tokens, model, stopped?}`. Read token or session; `Content-Type: application/json` required; questions ≤1000 characters; limited per user or token (`server.ai.user_requests_per_hour`, 429 beyond). `stopped` is `max_steps` or `token_budget` when the answer was cut short. 502 if the model call fails. |
 
 Evidence links are `{type, label, params}`. `type` is one of `logs` (`q`),
 `traces` (`service`, `errors`, `sort`), `trace` (`id`), `metric` (`name`,
-`service`), `service` (`name`) or `edge` (`parent`, `child`). Range params
+`service`), `service` (`name`), `edge` (`parent`, `child`) or `incident`
+(`id`, from `POST /ask`). Range params
 `from`/`to` are in unix milliseconds. See [Incidents](incidents.md).
 
 ### Logs

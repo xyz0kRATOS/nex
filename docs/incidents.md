@@ -3,7 +3,8 @@
 nex watches every service and opens an **incident** when something stays
 unusual. Each incident gets a timeline and a likely root cause, and every step
 links to the evidence behind it: logs, traces, metrics, dependencies. All of it
-is computed from rules you can read. No external service or LLM is needed.
+is computed from rules you can read. No external service or LLM is needed;
+an [optional AI summary](ai.md) can be added on top.
 
 ## Detection
 
@@ -112,9 +113,43 @@ failing or slowest traces, an example failing trace, the container metric, or
 the caller → callee dependency page. Links open with the incident's time
 window.
 
-## Optional summarizer (LLM extension point)
+## Working an incident
 
-`incidents.Summarizer` is a Go interface:
+Anyone signed in can **acknowledge** an open incident, **assign** it to a
+user, add **notes**, and link a **postmortem** (an `http`/`https` URL). Admins
+can **resolve** an incident by hand (with an optional note) and **reopen** a
+resolved one. Every action is logged with who did it and when, and appears in
+the incident's timeline next to the detected events. API tokens can read
+incidents but not change them.
+
+Manual state and detection follow two rules:
+
+- **A manually resolved incident stays resolved.** Its signals are muted until
+  they recover: an anomaly with the same service, kind and log signature whose
+  current run began before the manual resolution is ignored. Only a new
+  detection (the signal clears and fires again later) opens a new incident.
+  Other anomalies are unaffected, including new ones on the same services.
+- **A manually reopened incident is held open.** Detection keeps attaching
+  anomalies to it, but it is never auto-resolved; resolve it by hand when done.
+
+Acknowledging, assigning and notes don't affect detection.
+
+## AI summaries (optional)
+
+With [AI features](ai.md) enabled, nex asks Claude for a plain-English
+summary of each incident: what happened, the likely root cause and next
+steps, grounded in the rule-based analysis, the timeline, the top error
+signatures and an example failing trace. It is shown in its own panel,
+labelled with the model, and can be regenerated with a button. The
+rule-based analysis is always computed and stored first and never depends on
+the model.
+
+Summaries are written by a background worker, at most every 5 minutes while
+an incident is open and once more when it resolves, so a slow or failing API
+never delays detection. Failures keep the previous summary and show the
+error.
+
+The Go extension point is `incidents.Summarizer`:
 
 ```go
 type Summarizer interface {
@@ -122,17 +157,11 @@ type Summarizer interface {
 }
 ```
 
-A summarizer, for example one that calls an LLM, can add a natural-language
-summary. It is shown under the rule-based explanation and labelled as coming
-from the summarizer. nex ships none and never needs one: the rule-based
-analysis is always computed and stored first. When a summarizer is wired in,
-it is called at most every 5 minutes while an incident is open and once more
-when it resolves. Failures keep the previous summary.
-
 ## API
 
-See [REST API](api.md#incidents): `GET /api/v1/incidents` and
-`GET /api/v1/incidents/{id}`.
+See [REST API](api.md#incidents): `GET /api/v1/incidents`,
+`GET /api/v1/incidents/{id}` and the incident actions under
+`POST /api/v1/incidents/{id}/…`.
 
 ## Limits
 

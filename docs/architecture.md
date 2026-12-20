@@ -68,6 +68,7 @@ internal/
     saved/      saved log searches and custom dashboards
     slo/        SLO definitions, budget and burn-rate evaluation
     logmetric/  log-based metrics counted at ingest
+    ai/         optional Claude summaries and "ask your data" (read-only tools)
   agent/        agent wiring, self metrics, /stats
     collector/  host, docker, filetail
     hostinfo/   host identity (also from a container via /hostfs)

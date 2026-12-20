@@ -1,14 +1,18 @@
 import { useMemo, useState } from "react";
-import { useQueries, useQuery } from "@tanstack/react-query";
+import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useParams } from "@tanstack/react-router";
 import { api } from "../api/client";
 import type {
+  AIInfo,
   EvidenceLink,
   Incident,
+  IncidentAction,
+  IncidentDetail,
   IncidentListItem,
   IncidentSignal,
   REDPoint,
   TimelineEntry,
+  User,
 } from "../api/types";
 import { Page } from "../components/Layout";
 import { Empty, ErrorBox, Loading, Panel, Stat } from "../components/common";
@@ -17,7 +21,17 @@ import { alignSeries } from "../components/chartData";
 import { fmtAgo, fmtDuration, fmtMs, fmtPctAuto } from "../lib/format";
 import { useRange, useSearchParams, useSetSearch } from "../lib/hooks";
 import { apiRange } from "../lib/time";
-import { evidenceTarget, incidentWindow, kindLabel, signalValue } from "../lib/incidents";
+import {
+  actionTitle,
+  evidenceTarget,
+  incidentWindow,
+  kindLabel,
+  mergeFeed,
+  signalValue,
+} from "../lib/incidents";
+import { safeHref } from "../lib/markdown";
+import { useMe } from "../lib/auth";
+import { Markdown } from "../components/Markdown";
 
 const STATUS_FILTERS = ["", "open", "resolved"] as const;
 
@@ -80,6 +94,7 @@ export function IncidentsPage() {
                 <th>Incident</th>
                 <th>Likely cause</th>
                 <th>Services</th>
+                <th>Owner</th>
                 <th className="num">Started</th>
                 <th className="num">Duration</th>
               </tr>
@@ -108,6 +123,9 @@ export function IncidentsPage() {
                     )}
                   </td>
                   <td className="mono">{inc.services.join(", ")}</td>
+                  <td className="muted truncate">
+                    {inc.assignee?.email ?? (inc.acknowledged_by ? `ack: ${inc.acknowledged_by}` : "–")}
+                  </td>
                   <td className="num faint nowrap" title={inc.started_at}>
                     {fmtAgo(inc.started_at)}
                   </td>
@@ -144,34 +162,252 @@ const TL_ICON: Record<TimelineEntry["kind"], string> = {
   recovery: "✓",
 };
 
-function Timeline({ entries }: { entries: TimelineEntry[] }) {
-  if (!entries.length) return <Empty>No timeline entries yet.</Empty>;
-  const t0 = entries[0]!.ts;
+const ACTION_ICON: Record<IncidentAction["kind"], string> = {
+  ack: "◉",
+  assign: "@",
+  unassign: "@",
+  note: "✎",
+  resolve: "✓",
+  reopen: "↺",
+  postmortem: "▤",
+};
+
+function ActionBody({ a }: { a: IncidentAction }) {
+  if (!a.body) return null;
+  if (a.kind === "postmortem") {
+    const href = safeHref(a.body);
+    return href ? (
+      <a className="tl-detail" href={href} target="_blank" rel="noopener noreferrer nofollow">
+        {a.body}
+      </a>
+    ) : null;
+  }
+  if (a.kind === "note" || a.kind === "resolve") return <Markdown className="tl-note" text={a.body} />;
+  return null;
+}
+
+function Timeline({ entries, actions }: { entries: TimelineEntry[]; actions: IncidentAction[] }) {
+  const feed = mergeFeed(entries, actions);
+  if (!feed.length) return <Empty>No timeline entries yet.</Empty>;
+  const t0 = feed[0]!.ts;
+  const head = (ts: number, i: number, title: string) => (
+    <div className="tl-head">
+      <span className="tl-time mono" title={new Date(ts * 1000).toLocaleString()}>
+        {new Date(ts * 1000).toLocaleTimeString()}
+      </span>
+      {i > 0 && <span className="faint">+{fmtDuration(Math.max(0, ts - t0) * 1000)}</span>}
+      <strong>{title}</strong>
+    </div>
+  );
   return (
     <ol className="timeline">
-      {entries.map((e, i) => (
-        <li key={i} className={`tl tl-${e.kind}`}>
-          <span className="tl-icon">{TL_ICON[e.kind] ?? "•"}</span>
-          <div className="tl-body">
-            <div className="tl-head">
-              <span className="tl-time mono" title={new Date(e.ts * 1000).toLocaleString()}>
-                {new Date(e.ts * 1000).toLocaleTimeString()}
-              </span>
-              {i > 0 && <span className="faint">+{fmtDuration((e.ts - t0) * 1000)}</span>}
-              <strong>{e.title}</strong>
+      {feed.map((f, i) =>
+        f.kind === "action" ? (
+          <li key={`a${f.action.id}`} className={`tl tl-action tl-act-${f.action.kind}`}>
+            <span className="tl-icon">{ACTION_ICON[f.action.kind] ?? "•"}</span>
+            <div className="tl-body">
+              {head(f.ts, i, actionTitle(f.action))}
+              <ActionBody a={f.action} />
             </div>
-            {e.detail && <div className="muted tl-detail">{e.detail}</div>}
-            {!!e.evidence?.length && (
-              <div className="ev-row">
-                {e.evidence.map((l, j) => (
-                  <Evidence key={j} link={l} />
-                ))}
-              </div>
-            )}
-          </div>
-        </li>
-      ))}
+          </li>
+        ) : (
+          <li key={`e${i}`} className={`tl tl-${f.entry.kind}`}>
+            <span className="tl-icon">{TL_ICON[f.entry.kind] ?? "•"}</span>
+            <div className="tl-body">
+              {head(f.ts, i, f.entry.title)}
+              {f.entry.detail && <div className="muted tl-detail">{f.entry.detail}</div>}
+              {!!f.entry.evidence?.length && (
+                <div className="ev-row">
+                  {f.entry.evidence.map((l, j) => (
+                    <Evidence key={j} link={l} />
+                  ))}
+                </div>
+              )}
+            </div>
+          </li>
+        ),
+      )}
     </ol>
+  );
+}
+
+type Act = (path: string, body: unknown) => void;
+
+/** Acknowledge, assign, resolve/reopen and postmortem controls. */
+function IncidentActions({ inc, act, busy }: { inc: IncidentDetail; act: Act; busy: boolean }) {
+  const me = useMe();
+  const users = useQuery({
+    queryKey: ["users"],
+    queryFn: () => api.get<{ users: User[] }>("/users"),
+    staleTime: 5 * 60_000,
+  });
+  const [pm, setPm] = useState<string | null>(null);
+  const isAdmin = me.data?.role === "admin";
+  const open = inc.status === "open";
+  const pmHref = inc.postmortem_url ? safeHref(inc.postmortem_url) : null;
+  return (
+    <div className="inc-actions">
+      {open &&
+        (inc.acknowledged_by ? (
+          <span className="muted" title={inc.acknowledged_at}>
+            ◉ Acknowledged by {inc.acknowledged_by}
+          </span>
+        ) : (
+          <button className="btn primary" disabled={busy} onClick={() => act("ack", {})}>
+            Acknowledge
+          </button>
+        ))}
+      <label className="inc-assign">
+        <span className="faint">Assignee</span>
+        <select
+          className="select"
+          disabled={busy || !users.data}
+          value={inc.assignee?.id ?? 0}
+          onChange={(e) => act("assign", { user_id: Number(e.target.value) || null })}
+        >
+          <option value={0}>Unassigned</option>
+          {inc.assignee && !users.data?.users.some((u) => u.id === inc.assignee!.id) && (
+            <option value={inc.assignee.id}>{inc.assignee.email}</option>
+          )}
+          {users.data?.users.map((u) => (
+            <option key={u.id} value={u.id}>
+              {u.email}
+            </option>
+          ))}
+        </select>
+      </label>
+      {pm === null ? (
+        <>
+          {pmHref && (
+            <a href={pmHref} target="_blank" rel="noopener noreferrer nofollow">
+              Postmortem ↗
+            </a>
+          )}
+          <button className="btn" disabled={busy} onClick={() => setPm(inc.postmortem_url ?? "")}>
+            {pmHref ? "Edit postmortem link" : "Link postmortem"}
+          </button>
+        </>
+      ) : (
+        <form
+          className="inc-pm"
+          onSubmit={(e) => {
+            e.preventDefault();
+            act("postmortem", { url: pm });
+            setPm(null);
+          }}
+        >
+          <input
+            className="input"
+            type="url"
+            placeholder="https://…"
+            value={pm}
+            maxLength={2048}
+            onChange={(e) => setPm(e.target.value)}
+            autoFocus
+          />
+          <button className="btn primary" disabled={busy}>
+            Save
+          </button>
+          <button type="button" className="btn" onClick={() => setPm(null)}>
+            Cancel
+          </button>
+        </form>
+      )}
+      <span className="spacer" />
+      {isAdmin &&
+        (open ? (
+          <button
+            className="btn"
+            disabled={busy}
+            onClick={() => {
+              const note = window.prompt("Resolve this incident. Optional note:");
+              if (note !== null) act("resolve", { note });
+            }}
+          >
+            Resolve
+          </button>
+        ) : (
+          <button className="btn" disabled={busy} onClick={() => act("reopen", {})}>
+            Reopen
+          </button>
+        ))}
+    </div>
+  );
+}
+
+function NoteForm({ act, busy }: { act: Act; busy: boolean }) {
+  const [text, setText] = useState("");
+  return (
+    <form
+      className="note-form"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (!text.trim()) return;
+        act("notes", { text });
+        setText("");
+      }}
+    >
+      <textarea
+        className="input"
+        rows={2}
+        maxLength={4000}
+        placeholder="Add a note to the timeline (plain text; **bold**, `code`, - lists and links work)"
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+      />
+      <button className="btn" disabled={busy || !text.trim()}>
+        Add note
+      </button>
+    </form>
+  );
+}
+
+/** The optional model-written summary, with a regenerate button. */
+function AISummaryPanel({ inc }: { inc: IncidentDetail }) {
+  const qc = useQueryClient();
+  const ai = useQuery({
+    queryKey: ["ai-info"],
+    queryFn: () => api.get<AIInfo>("/ai"),
+    staleTime: 10 * 60_000,
+  });
+  const regen = useMutation({
+    mutationFn: () => api.post<IncidentDetail>(`/incidents/${inc.id}/summary`, {}),
+    onSuccess: (d) => qc.setQueryData(["incident", String(inc.id)], d),
+  });
+  const s = inc.ai_summary;
+  if (!ai.data?.enabled && !s?.text) return null;
+  return (
+    <Panel
+      title="AI summary"
+      sub={
+        s?.text ? (
+          <span title={s.generated_at}>
+            written by {s.model || "the summarizer"} {fmtAgo(s.generated_at)} · may be wrong; check the
+            evidence
+          </span>
+        ) : undefined
+      }
+      actions={
+        ai.data?.enabled && (
+          <button className="btn" disabled={regen.isPending} onClick={() => regen.mutate()}>
+            {regen.isPending ? "Writing…" : s?.text ? "Regenerate" : "Summarize"}
+          </button>
+        )
+      }
+    >
+      {s?.text ? (
+        <Markdown text={s.text} />
+      ) : (
+        <Empty>
+          {ai.data?.auto_summaries ? "A summary is written in the background." : "No summary yet."}
+        </Empty>
+      )}
+      {regen.error ? (
+        <ErrorBox error={regen.error} />
+      ) : (
+        s?.error && <div className="faint">Last attempt failed: {s.error}</div>
+      )}
+    </Panel>
   );
 }
 
@@ -190,11 +426,21 @@ function SignalRow({ s }: { s: IncidentSignal }) {
 
 export function IncidentPage() {
   const { id } = useParams({ strict: false }) as { id: string };
+  const qc = useQueryClient();
   const inc = useQuery({
     queryKey: ["incident", id],
-    queryFn: () => api.get<Incident>(`/incidents/${encodeURIComponent(id)}`),
+    queryFn: () => api.get<IncidentDetail>(`/incidents/${encodeURIComponent(id)}`),
     refetchInterval: (q) => (q.state.data?.status === "open" ? 30_000 : false),
   });
+  const action = useMutation({
+    mutationFn: ({ path, body }: { path: string; body: unknown }) =>
+      api.post<IncidentDetail>(`/incidents/${encodeURIComponent(id)}/${path}`, body),
+    onSuccess: (d) => {
+      qc.setQueryData(["incident", id], d);
+      void qc.invalidateQueries({ queryKey: ["incidents"] });
+    },
+  });
+  const act: Act = (path, body) => action.mutate({ path, body });
   const [showAll, setShowAll] = useState(false);
   const data = inc.data;
   const [fromMs, toMs] = data ? incidentWindow(data) : [0, 0];
@@ -251,7 +497,11 @@ export function IncidentPage() {
       <div className="inc-head">
         <StatusBadge inc={data} />
         <h2>{data.title}</h2>
+        {data.held_open && <span className="faint">held open (reopened by hand)</span>}
+        {data.resolved_by && <span className="faint">resolved by {data.resolved_by}</span>}
       </div>
+      <IncidentActions inc={data} act={act} busy={action.isPending} />
+      {action.error && <ErrorBox error={action.error} />}
       <div className="grid cols-4">
         <Stat
           label="Started"
@@ -296,17 +546,13 @@ export function IncidentPage() {
                 <Evidence key={i} link={l} />
               ))}
             </div>
-            {data.analysis.summary && (
-              <div className="rc-llm">
-                <div className="faint">Summary from the configured summarizer</div>
-                <p>{data.analysis.summary}</p>
-              </div>
-            )}
           </div>
         ) : (
           <Empty>Not enough evidence yet to point at a cause.</Empty>
         )}
       </Panel>
+
+      <AISummaryPanel inc={data} />
 
       <div className="grid cols-2">
         <Panel title="Error rate" sub="affected services">
@@ -339,8 +585,12 @@ export function IncidentPage() {
         </Panel>
       </div>
 
-      <Panel title="Timeline" sub="what happened, in order, with the evidence for each step">
-        <Timeline entries={timeline} />
+      <Panel
+        title="Timeline"
+        sub="what happened, in order, with the evidence for each step and what people did"
+      >
+        <Timeline entries={timeline} actions={data.actions ?? []} />
+        <NoteForm act={act} busy={action.isPending} />
       </Panel>
 
       <Panel title="Signals" sub="the anomalies that make up this incident" bodyClass="">

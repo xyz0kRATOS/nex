@@ -72,6 +72,7 @@ func (c *Config) ValidateServer() error {
 			errs = append(errs, fmt.Errorf("server.incidents.services.%s.p95: must not be negative", name))
 		}
 	}
+	errs = append(errs, s.AI.validate())
 	if s.Auth.SessionTTL.Std() < 5*time.Minute {
 		errs = append(errs, errors.New("server.auth.session_ttl: must be at least 5m"))
 	}
@@ -136,4 +137,35 @@ func checkTLS(field string, t TLSConfig) error {
 		return fmt.Errorf("%s: cert_file and key_file must be set together", field)
 	}
 	return nil
+}
+
+func (a AIConfig) validate() error {
+	var errs []error
+	if a.Enabled && strings.TrimSpace(a.APIKey) == "" {
+		errs = append(errs, errors.New("server.ai.api_key: required when server.ai.enabled is true (set NEX_SERVER_AI_API_KEY)"))
+	}
+	if strings.TrimSpace(a.Model) == "" {
+		errs = append(errs, errors.New("server.ai.model: required"))
+	}
+	switch a.Effort {
+	case "", "low", "medium", "high":
+	default:
+		errs = append(errs, fmt.Errorf("server.ai.effort: must be low, medium or high (got %q)", a.Effort))
+	}
+	if t := a.Timeout.Std(); t < 5*time.Second || t > 10*time.Minute {
+		errs = append(errs, errors.New("server.ai.timeout: must be between 5s and 10m"))
+	}
+	if a.MaxTokens < 1024 || a.MaxTokens > 64000 {
+		errs = append(errs, errors.New("server.ai.max_tokens: must be between 1024 and 64000"))
+	}
+	if a.AskMaxSteps < 1 || a.AskMaxSteps > 20 {
+		errs = append(errs, errors.New("server.ai.ask_max_steps: must be between 1 and 20"))
+	}
+	if a.AskTokenBudget < 10000 || a.AskTokenBudget > 2000000 {
+		errs = append(errs, errors.New("server.ai.ask_token_budget: must be between 10000 and 2000000"))
+	}
+	if a.UserRequestsPerHour < 1 || a.UserRequestsPerHour > 10000 {
+		errs = append(errs, errors.New("server.ai.user_requests_per_hour: must be between 1 and 10000"))
+	}
+	return errors.Join(errs...)
 }

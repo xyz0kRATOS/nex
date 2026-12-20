@@ -40,6 +40,34 @@ type Incident struct {
 	Signals      []Signal                  `json:"signals"`
 	Analysis     analysis.IncidentAnalysis `json:"analysis"`
 	UpdatedAt    time.Time                 `json:"updated_at"`
+
+	// Workflow state. Only people change it (see actions.go); detection's
+	// Save never writes these columns.
+	AckAt         *time.Time `json:"acknowledged_at,omitempty"`
+	AckBy         string     `json:"acknowledged_by,omitempty"`
+	Assignee      *Assignee  `json:"assignee,omitempty"`
+	PostmortemURL string     `json:"postmortem_url,omitempty"`
+	// ResolvedBy is who resolved it by hand; empty when it resolved itself.
+	ResolvedBy string `json:"resolved_by,omitempty"`
+	// HeldOpen marks an incident reopened by hand: it is not auto-resolved.
+	HeldOpen bool `json:"held_open,omitempty"`
+	// AI is the optional model-written summary (docs/ai.md).
+	AI *AISummary `json:"ai_summary,omitempty"`
+}
+
+// Assignee is the user an incident is assigned to.
+type Assignee struct {
+	ID    int64  `json:"id"`
+	Email string `json:"email"`
+}
+
+// AISummary is a model-written summary. Error is set when the last attempt
+// failed; Text keeps the previous summary then.
+type AISummary struct {
+	Text  string    `json:"text,omitempty"`
+	Model string    `json:"model,omitempty"`
+	At    time.Time `json:"generated_at"`
+	Error string    `json:"error,omitempty"`
 }
 
 // Signal is an anomaly attached to an incident.
@@ -70,15 +98,30 @@ type Repo struct{ db *sql.DB }
 // NewRepo wraps the meta database.
 func NewRepo(db *sql.DB) *Repo { return &Repo{db: db} }
 
-const columns = "id, status, severity, title, started_at, detected_at, last_activity, resolved_at, services, signals, analysis, updated_at"
+const columns = "id, status, severity, title, started_at, detected_at, last_activity, resolved_at, services, signals, analysis, updated_at, " +
+	"ack_at, ack_by, assignee_id, assignee, postmortem_url, resolved_by, hold_open, ai_summary, ai_model, ai_summary_at, ai_error"
 
 func scan(row interface{ Scan(...any) error }) (Incident, error) {
 	var inc Incident
-	var started, detected, last, resolved, updated int64
-	var services, signals, an string
+	var started, detected, last, resolved, updated, ackAt, assigneeID, aiAt int64
+	var services, signals, an, assignee, aiText, aiModel, aiErr string
+	var hold int
 	if err := row.Scan(&inc.ID, &inc.Status, &inc.Severity, &inc.Title, &started, &detected, &last, &resolved,
-		&services, &signals, &an, &updated); err != nil {
+		&services, &signals, &an, &updated,
+		&ackAt, &inc.AckBy, &assigneeID, &assignee, &inc.PostmortemURL, &inc.ResolvedBy, &hold,
+		&aiText, &aiModel, &aiAt, &aiErr); err != nil {
 		return inc, err
+	}
+	if ackAt > 0 {
+		t := unix(ackAt)
+		inc.AckAt = &t
+	}
+	if assigneeID > 0 {
+		inc.Assignee = &Assignee{ID: assigneeID, Email: assignee}
+	}
+	inc.HeldOpen = hold != 0
+	if aiAt > 0 {
+		inc.AI = &AISummary{Text: aiText, Model: aiModel, At: unix(aiAt), Error: aiErr}
 	}
 	inc.StartedAt, inc.DetectedAt, inc.LastActivity = unix(started), unix(detected), unix(last)
 	inc.UpdatedAt = unix(updated)

@@ -164,3 +164,25 @@ func TestBootstrap(t *testing.T) {
 		t.Fatal("revoked token should be replaced")
 	}
 }
+
+func TestListAndGetUsers(t *testing.T) {
+	a := newAuth(t)
+	ctx := context.Background()
+	v, err := a.CreateUser(ctx, "zed@example.com", "correct horse battery", RoleViewer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.CreateUser(ctx, "amy@example.com", "correct horse battery", RoleAdmin); err != nil {
+		t.Fatal(err)
+	}
+	list, err := a.ListUsers(ctx)
+	if err != nil || len(list) != 2 || list[0].Email != "amy@example.com" || list[1].Role != RoleViewer {
+		t.Fatalf("list = %+v %v", list, err)
+	}
+	if u, err := a.GetUser(ctx, v.ID); err != nil || u.Email != "zed@example.com" {
+		t.Fatalf("get = %+v %v", u, err)
+	}
+	if _, err := a.GetUser(ctx, 999); !errors.Is(err, ErrNoUser) {
+		t.Fatalf("unknown user: %v", err)
+	}
+}

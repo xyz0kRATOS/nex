@@ -40,6 +40,9 @@ by underscores. Precedence: defaults < file < environment.
 | `agent.pipeline.spool_max_bytes` | `NEX_AGENT_PIPELINE_SPOOL_MAX_BYTES` |
 | `server.incidents.enabled` | `NEX_SERVER_INCIDENTS_ENABLED` |
 | `server.incidents.sensitivity` | `NEX_SERVER_INCIDENTS_SENSITIVITY` |
+| `server.ai.enabled` | `NEX_SERVER_AI_ENABLED` |
+| `server.ai.api_key` | `NEX_SERVER_AI_API_KEY` |
+| `server.ai.model` | `NEX_SERVER_AI_MODEL` |
 
 Two extra variables are not config fields:
 
@@ -73,9 +76,29 @@ incident sensitivities must be `low`, `medium` or `high` (per-service
 `error_rate` between 0 and 1). See [Incidents](incidents.md) for what the
 detection settings do.
 
+## AI features
+
+Off by default. See [AI features](ai.md) for what they do and what data
+leaves the server.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `server.ai.enabled` | `false` | Turn on AI incident summaries and "Ask". Requires `api_key`. |
+| `server.ai.api_key` | `""` | Anthropic API key (secret). Prefer `NEX_SERVER_AI_API_KEY`. |
+| `server.ai.model` | `claude-opus-5-5` | Claude model id. |
+| `server.ai.effort` | `medium` | `low`, `medium` or `high`: how much the model thinks (cost and latency vs depth). Empty omits it, for models without effort. |
+| `server.ai.timeout` | `1m30s` | One model request (5s–10m). |
+| `server.ai.max_tokens` | `8192` | Output cap per model response, thinking included (1024–64000). |
+| `server.ai.auto_summaries` | `true` | Summarize incidents in the background as they open, change (at most every 5 minutes) and resolve. Off: only on request. |
+| `server.ai.ask_max_steps` | `8` | Model requests per question (1–20); the last may not call tools. |
+| `server.ai.ask_token_budget` | `200000` | Input + output tokens per question (10000–2000000). |
+| `server.ai.user_requests_per_hour` | `30` | Questions plus summary regenerations per user or API token. |
+
+Validation requires `api_key` when `enabled` is true.
+
 ## Secrets
 
-`server.auth.bootstrap_admin_password` and `agent.server.token` are secrets.
+`server.auth.bootstrap_admin_password`, `server.ai.api_key` and `agent.server.token` are secrets.
 `config print` shows them as `<redacted>`. Prefer passing them as environment
 variables (for example from a `.env` file that is not committed) over writing
 them in `nex.yaml`.

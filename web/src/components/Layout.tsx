@@ -1,12 +1,13 @@
 import type { ReactNode } from "react";
 import { Link, Outlet, useNavigate } from "@tanstack/react-router";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../api/client";
 import { useTheme } from "../lib/theme";
 import { useMe } from "../lib/auth";
 import { TimeRangePicker } from "./TimeRangePicker";
 import { OpenIncidentsPill } from "../pages/Incidents";
 import { CopyLinkButton } from "./Share";
+import type { AIInfo } from "../api/types";
 
 const NAV = [
   { to: "/incidents", label: "Incidents", icon: "◆" },
@@ -19,6 +20,7 @@ const NAV = [
   { to: "/infra", label: "Infrastructure", icon: "▣" },
   { to: "/dashboards", label: "Dashboards", icon: "▦" },
   { to: "/slos", label: "SLOs", icon: "◎" },
+  { to: "/ask", label: "Ask", icon: "?", ai: true },
 ] as const;
 
 /** Sidebar shell for all signed-in pages. */
@@ -27,6 +29,11 @@ export function Layout() {
   const me = useMe();
   const qc = useQueryClient();
   const navigate = useNavigate();
+  const ai = useQuery({
+    queryKey: ["ai-info"],
+    queryFn: () => api.get<AIInfo>("/ai"),
+    staleTime: 10 * 60_000,
+  });
 
   const logout = async () => {
     await api.post("/auth/logout").catch(() => undefined);
@@ -41,7 +48,7 @@ export function Layout() {
           <span className="brand-mark">n</span> nex
         </div>
         <OpenIncidentsPill />
-        {NAV.map((n) => (
+        {NAV.filter((n) => !("ai" in n) || ai.data?.enabled).map((n) => (
           <Link
             key={n.to}
             to={n.to}

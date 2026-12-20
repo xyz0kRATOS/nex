@@ -114,6 +114,7 @@ nex-server config validate
 - [Agent: what it collects, delivery guarantees, running it](docs/agent.md)
 - [Dashboard guide](docs/dashboard.md)
 - [Incidents: detection, grouping, root cause](docs/incidents.md)
+- [AI features (optional): incident summaries, ask your data](docs/ai.md)
 - [REST API and search syntax](docs/api.md)
 - [Configuration reference](docs/config.md)
 - [Security notes](docs/security.md)
