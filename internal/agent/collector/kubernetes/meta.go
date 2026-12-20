@@ -35,8 +35,16 @@ type Store struct {
 	pods  map[string]*podInfo // by UID
 	byIP  map[netip.Addr]string
 	byCID map[string]containerRef // container ID (without runtime prefix)
-	ready bool                    // first list done
+	// Static pods: the kubelet names their log directories and stats after
+	// the pod's config hash, which differs from the API (mirror) pod's UID.
+	byHash map[string]string // config hash -> UID
+	ready  bool              // first list done
 }
+
+// AnnotationMirror is set by the kubelet on the API object of a static pod
+// (its "mirror pod") to the pod's config hash: the UID the kubelet uses in
+// /var/log/pods/<ns>_<pod>_<uid>/ and in /stats/summary.
+const AnnotationMirror = "kubernetes.io/config.mirror"
 
 type containerRef struct{ uid, container string }
 
@@ -62,6 +70,7 @@ func NewStore(node string, podLabels []string, hostAttrs []*commonpb.KeyValue, g
 	return &Store{
 		node: node, podLabels: podLabels, hostAttrs: hostAttrs, owners: newOwnerResolver(get),
 		pods: map[string]*podInfo{}, byIP: map[netip.Addr]string{}, byCID: map[string]containerRef{},
+		byHash: map[string]string{},
 	}
 }
 
@@ -146,8 +155,12 @@ func (s *Store) Delete(p *k8sapi.Pod) {
 func (s *Store) reindex() {
 	clear(s.byIP)
 	clear(s.byCID)
+	clear(s.byHash)
 	for uid, in := range s.pods {
 		p := in.pod
+		if h := p.Metadata.Annotations[AnnotationMirror]; h != "" && h != uid {
+			s.byHash[h] = uid
+		}
 		if !p.Spec.HostNetwork { // host-network pods share the node's IP: ambiguous
 			ips := []string{p.Status.PodIP}
 			for _, ip := range p.Status.PodIPs {
@@ -175,7 +188,7 @@ func allStatuses(p *k8sapi.Pod) []k8sapi.ContainerStatus {
 // configuration alone can be many KiB per pod).
 func trim(p *k8sapi.Pod) {
 	for k := range p.Metadata.Annotations {
-		if !strings.HasPrefix(k, "nex.io/") && !strings.HasPrefix(k, "prometheus.io/") {
+		if !strings.HasPrefix(k, "nex.io/") && !strings.HasPrefix(k, "prometheus.io/") && k != AnnotationMirror {
 			delete(p.Metadata.Annotations, k)
 		}
 	}
@@ -277,11 +290,24 @@ func (s *Store) resource(attrs []*commonpb.KeyValue) *resourcepb.Resource {
 	return r
 }
 
-// Container returns the resource and log format of a pod's container.
+// get returns a pod by its UID, or by the config hash a static pod's log
+// files and kubelet stats are named after. Callers hold s.mu.
+func (s *Store) get(uid string) *podInfo {
+	if in := s.pods[uid]; in != nil {
+		return in
+	}
+	if id, ok := s.byHash[uid]; ok {
+		return s.pods[id]
+	}
+	return nil
+}
+
+// Container returns the resource and log format of a pod's container (uid
+// as in the log path: a static pod's config hash works too).
 func (s *Store) Container(uid, container string) (*resourcepb.Resource, string, bool) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	in := s.pods[uid]
+	in := s.get(uid)
 	if in == nil {
 		return nil, "", false
 	}
@@ -293,7 +319,7 @@ func (s *Store) Container(uid, container string) (*resourcepb.Resource, string, 
 func (s *Store) Excluded(uid string) bool {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	in := s.pods[uid]
+	in := s.get(uid)
 	return in != nil && !in.collect
 }
 
@@ -358,11 +384,11 @@ func (s *Store) Pods() []PodView {
 	return out
 }
 
-// Pod returns one pod's view by UID.
+// Pod returns one pod's view by UID (or a static pod's config hash).
 func (s *Store) Pod(uid string) (PodView, bool) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	in := s.pods[uid]
+	in := s.get(uid)
 	if in == nil {
 		return PodView{}, false
 	}

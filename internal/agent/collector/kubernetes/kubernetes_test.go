@@ -184,6 +184,26 @@ func TestServiceNamePrecedence(t *testing.T) {
 	}
 }
 
+// Static pods are named <name>-<node> and owned by their Node: the node
+// suffix is dropped so one component on several nodes is one service.
+func TestServiceNameStaticPod(t *testing.T) {
+	p := testPod("etcd-cp-1", "kube-system", "u")
+	p.Metadata.OwnerReferences = []k8sapi.OwnerReference{{Kind: "Node", Name: "cp-1", Controller: boolp(true)}}
+	if got := ServiceName(p, Workload{}); got != "etcd" {
+		t.Fatalf("static pod: %q, want etcd", got)
+	}
+	// A name that does not end in the node's name is kept.
+	p.Metadata.Name = "etcd-other"
+	if got := ServiceName(p, Workload{}); got != "etcd-other" {
+		t.Fatalf("static pod without node suffix: %q", got)
+	}
+	// Labels still win.
+	p.Metadata.Labels["app"] = "my-etcd"
+	if got := ServiceName(p, Workload{}); got != "my-etcd" {
+		t.Fatalf("app label on static pod: %q", got)
+	}
+}
+
 func TestGuessWorkloadFromPodName(t *testing.T) {
 	for in, want := range map[string]string{
 		"checkout-7d9f8b6c5-x2x7z": "checkout",
@@ -398,6 +418,41 @@ func TestStoreAttributesAndIndexes(t *testing.T) {
 	}
 	if _, _, ok := s.Container("uid-web", "nginx"); ok {
 		t.Error("deleted pod still known")
+	}
+}
+
+// Static pods: the kubelet names log directories (and kubelet stats) after
+// the config hash, not the API mirror pod's UID; both must find the pod.
+func TestStoreStaticPodByConfigHash(t *testing.T) {
+	s := NewStore("cp-1", nil, nil, nil)
+	p := testPod("etcd-cp-1", "kube-system", "mirror-uid")
+	p.Metadata.Labels["component"] = "etcd"
+	p.Metadata.Annotations[AnnotationMirror] = "3212047509f1717764caf2a36bd97354"
+	p.Metadata.Annotations["kubernetes.io/config.seen"] = "2026-12-20T13:35:36Z" // trimmed
+	p.Metadata.OwnerReferences = []k8sapi.OwnerReference{{Kind: "Node", Name: "cp-1", Controller: boolp(true)}}
+	p.Spec.Containers = []k8sapi.Container{{Name: "etcd", Image: "registry.k8s.io/etcd:3.5"}}
+	p.Status.ContainerStatuses = []k8sapi.ContainerStatus{{Name: "etcd", ContainerID: "containerd://cid-etcd"}}
+	s.Replace(context.Background(), []*k8sapi.Pod{p})
+
+	for _, uid := range []string{"mirror-uid", "3212047509f1717764caf2a36bd97354"} {
+		res, _, ok := s.Container(uid, "etcd")
+		if !ok {
+			t.Fatalf("container lookup by %s failed", uid)
+		}
+		m := attrMap(res.Attributes)
+		if m["service.name"] != "etcd" || m["container.name"] != "kube-system/etcd-cp-1/etcd" || m["k8s.pod.uid"] != "mirror-uid" {
+			t.Errorf("by %s: %v", uid, m)
+		}
+		if _, ok := s.Pod(uid); !ok {
+			t.Errorf("pod lookup by %s failed", uid)
+		}
+	}
+	if v, _ := s.Pod("mirror-uid"); len(v.Pod.Metadata.Annotations) != 1 {
+		t.Errorf("only the mirror annotation should be kept: %v", v.Pod.Metadata.Annotations)
+	}
+	s.Delete(p)
+	if _, _, ok := s.Container("3212047509f1717764caf2a36bd97354", "etcd"); ok {
+		t.Error("deleted static pod still known by its config hash")
 	}
 }
 
