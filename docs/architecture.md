@@ -70,7 +70,9 @@ internal/
     logmetric/  log-based metrics counted at ingest
     ai/         optional Claude summaries and "ask your data" (read-only tools)
   agent/        agent wiring, self metrics, /stats
-    collector/  host, docker, filetail, prom (Prometheus scraping), eventlog (Windows)
+    collector/  host, docker, filetail, prom (Prometheus scraping), eventlog (Windows),
+                kubernetes (pod logs, metadata, events, kubelet metrics)
+    k8sapi/     minimal Kubernetes API client: list+watch, leases (no client-go)
     hostinfo/   host identity (also from a container via /hostfs)
     integrations/ presets: log paths, parsers, metrics endpoints, Docker images
     logparse/   severity, JSON, trace IDs, multi-line joining, nginx/postgres/... formats
@@ -82,7 +84,7 @@ internal/
 test/bench/     agentbench, serverbench (resource benchmarks), otlpsink
 demo/           instrumented demo shop (separate Go module)
 web/            dashboard source (React, TypeScript, Vite)
-deploy/         Dockerfile, Caddyfile
+deploy/         Dockerfile, Caddyfile, Kubernetes manifests, Helm chart (tests validate them)
 configs/        nex.example.yaml (kept in sync with defaults by a test)
 docs/           this documentation
 ```

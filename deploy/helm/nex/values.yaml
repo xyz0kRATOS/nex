@@ -1,0 +1,89 @@
+# Default values for the nex chart. See docs/kubernetes.md.
+
+# Overrides the "nex" prefix of resource names.
+nameOverride: ""
+fullnameOverride: ""
+
+imagePullSecrets: []
+
+server:
+  enabled: true
+  image:
+    repository: ghcr.io/xyz0kratos/nex-server
+    tag: "" # default: the chart's appVersion
+    pullPolicy: IfNotPresent
+  # The first admin account. With no password (and no existingSecret), a
+  # random one is generated and printed once in the server log.
+  adminEmail: admin@localhost
+  adminPassword: ""
+  # Optional Claude API key for incident summaries and "ask your data".
+  # When set, incident data is sent to Anthropic's API (docs/ai.md).
+  aiApiKey: ""
+  # Use an existing Secret with keys admin-password and/or ai-api-key instead.
+  existingSecret: ""
+  logLevel: info
+  # Extra NEX_* environment variables, e.g. {NEX_SERVER_RETENTION_LOGS: 14d}.
+  env: {}
+  persistence:
+    size: 10Gi
+    storageClassName: "" # empty: the cluster default
+  service:
+    type: ClusterIP
+    httpPort: 8080
+    otlpPort: 4317
+  ingress:
+    enabled: false
+    className: ""
+    annotations: {}
+    host: nex.example.com
+    tls: [] # [{secretName: nex-tls, hosts: [nex.example.com]}]
+  resources:
+    requests: {cpu: 100m, memory: 256Mi}
+    limits: {memory: 1Gi}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+agent:
+  enabled: true
+  image:
+    repository: ghcr.io/xyz0kratos/nex-agent
+    tag: ""
+    pullPolicy: IfNotPresent
+  # Ingest token: create one with
+  #   kubectl -n <ns> exec <release>-server-0 -- nexctl token create --kind ingest --name k8s-agents
+  # and set it here, or put it in a Secret (key "token") named by existingSecret.
+  # Agent pods wait until the token Secret exists.
+  token: ""
+  existingSecret: ""
+  # Where agents send data; empty: this release's nex-server Service.
+  serverEndpoint: ""
+  # Plaintext gRPC inside the cluster. Set false (and caFile) when the
+  # server has TLS certificates.
+  serverInsecure: true
+  serverCAFile: ""
+  logLevel: info
+  kubernetes:
+    logs: true
+    excludeNamespaces: []
+    metadata: true
+    events: true # one agent, elected through a Lease, ships cluster events
+    kubeletMetrics: true
+    # Kubelets often serve self-signed certificates: set true if the agent
+    # logs "kubelet stats unavailable" with a certificate error.
+    kubeletInsecureSkipVerify: false
+    prometheusDiscovery: true # pods annotated prometheus.io/scrape: "true"
+  # Mount the whole host filesystem read-only at /hostfs (instead of only
+  # /proc and /sys) to report disk usage of host mounts.
+  hostRootfs: false
+  # Nodes using Docker via cri-dockerd keep pod logs under this path.
+  mountDockerContainers: false
+  # Extra NEX_* environment variables.
+  env: {}
+  resources:
+    requests: {cpu: 50m, memory: 64Mi}
+    limits: {memory: 256Mi}
+  nodeSelector: {}
+  tolerations:
+    - operator: Exists # every node, control plane included
+  priorityClassName: ""

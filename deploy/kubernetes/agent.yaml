@@ -1,0 +1,178 @@
+# nex-agent on every node. It needs the ingest token in a Secret first:
+#   kubectl -n nex exec nex-server-0 -- nexctl token create --kind ingest --name k8s-agents
+#   kubectl -n nex create secret generic nex-agent-token --from-literal=token='nexi_...'
+# Pods wait (CreateContainerConfigError) until the Secret exists.
+#
+# The agent runs as root (uid 0) because container log files under
+# /var/log/pods are readable by root only; it has no capabilities, cannot
+# escalate privileges, and every host path is mounted read-only except its
+# own state directory (/var/lib/nex-agent: spool and log checkpoints).
+apiVersion: v1
+kind: Service
+metadata:
+  name: nex-agent
+  labels:
+    app.kubernetes.io/name: nex-agent
+spec:
+  # Send OTLP to nex-agent.nex.svc:4317 (or :4318 for HTTP): traffic stays on
+  # the sender's node, so the agent can attribute it to the sending pod.
+  internalTrafficPolicy: Local
+  selector:
+    app.kubernetes.io/name: nex-agent
+  ports:
+    - name: otlp-grpc
+      port: 4317
+      targetPort: otlp-grpc
+    - name: otlp-http
+      port: 4318
+      targetPort: otlp-http
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: nex-agent
+  labels:
+    app.kubernetes.io/name: nex-agent
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: nex-agent
+  updateStrategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 1
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: nex-agent
+    spec:
+      serviceAccountName: nex-agent
+      terminationGracePeriodSeconds: 30 # the agent flushes to its disk spool on SIGTERM
+      tolerations:
+        - operator: Exists # every node, control plane included
+      securityContext:
+        runAsUser: 0
+        runAsGroup: 0
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: nex-agent
+          image: ghcr.io/xyz0kratos/nex-agent:latest
+          ports:
+            - name: otlp-grpc
+              containerPort: 4317
+            - name: otlp-http
+              containerPort: 4318
+          env:
+            - name: NODE_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.nodeName
+            - name: NODE_IP
+              valueFrom:
+                fieldRef:
+                  fieldPath: status.hostIP
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            - name: POD_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+            - name: NEX_HOSTNAME # host.name = the node name
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.nodeName
+            - name: NEX_LOG_LEVEL
+              value: info
+            - name: NEX_AGENT_SERVER_ENDPOINT
+              value: nex-server:4317
+            # Plaintext inside the cluster network. Give the server TLS
+            # certificates and set NEX_AGENT_SERVER_CA_FILE to encrypt it.
+            - name: NEX_AGENT_SERVER_INSECURE
+              value: "true"
+            - name: NEX_AGENT_SERVER_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: nex-agent-token
+                  key: token
+            - name: NEX_AGENT_RECEIVERS_OTLP_GRPC_LISTEN
+              value: 0.0.0.0:4317
+            - name: NEX_AGENT_RECEIVERS_OTLP_HTTP_LISTEN
+              value: 0.0.0.0:4318
+            - name: NEX_AGENT_COLLECTORS_HOST_ROOT_PATH
+              value: /hostfs
+            - name: NEX_AGENT_COLLECTORS_DOCKER_ENABLED # pod logs come from /var/log/pods
+              value: "false"
+            - name: NEX_AGENT_COLLECTORS_KUBERNETES_ENABLED
+              value: "true"
+            - name: NEX_AGENT_COLLECTORS_KUBERNETES_LEASE_NAME
+              value: nex-agent-events
+            # Kubelet metrics verify the kubelet's certificate against the
+            # cluster CA. Many kubelets serve self-signed certificates instead
+            # (no serverTLSBootstrap); then set this to "true" or the agent
+            # logs "kubelet stats unavailable" (see docs/kubernetes.md).
+            - name: NEX_AGENT_COLLECTORS_KUBERNETES_KUBELET_INSECURE_SKIP_VERIFY
+              value: "false"
+          volumeMounts:
+            - name: state
+              mountPath: /var/lib/nex-agent
+            - name: varlogpods
+              mountPath: /var/log/pods
+              readOnly: true
+            - name: varlogcontainers
+              mountPath: /var/log/containers
+              readOnly: true
+            - name: proc
+              mountPath: /hostfs/proc
+              readOnly: true
+            - name: sys
+              mountPath: /hostfs/sys
+              readOnly: true
+            # Nodes using Docker via cri-dockerd: /var/log/pods links into
+            # /var/lib/docker/containers. Uncomment this and the volume below.
+            # - name: dockercontainers
+            #   mountPath: /var/lib/docker/containers
+            #   readOnly: true
+          livenessProbe:
+            exec:
+              command: [/usr/local/bin/nex-agent, healthcheck]
+            initialDelaySeconds: 15
+            periodSeconds: 30
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              memory: 256Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+      volumes:
+        - name: state
+          hostPath:
+            path: /var/lib/nex-agent
+            type: DirectoryOrCreate
+        - name: varlogpods
+          hostPath:
+            path: /var/log/pods
+            type: Directory
+        - name: varlogcontainers
+          hostPath:
+            path: /var/log/containers
+            type: Directory
+        - name: proc
+          hostPath:
+            path: /proc
+            type: Directory
+        - name: sys
+          hostPath:
+            path: /sys
+            type: Directory
+        # - name: dockercontainers
+        #   hostPath:
+        #     path: /var/lib/docker/containers
+        #     type: Directory

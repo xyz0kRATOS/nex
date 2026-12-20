@@ -1,0 +1,71 @@
+# nex-agent permissions. Cluster-wide access is read-only (get/list/watch):
+# pods (each agent watches only its own node's, via a field selector),
+# workloads to resolve owners (ReplicaSet -> Deployment, Job -> CronJob),
+# namespaces, nodes, events, and nodes/stats for the kubelet summary API.
+# The only write access is to one Lease in the nex namespace, used to elect
+# the agent that ships cluster events.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: nex-agent
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: nex-agent
+rules:
+  - apiGroups: [""]
+    resources: [pods, nodes, namespaces, events]
+    verbs: [get, list, watch]
+  - apiGroups: [""]
+    resources: [nodes/stats]
+    verbs: [get]
+  - apiGroups: [events.k8s.io]
+    resources: [events]
+    verbs: [get, list, watch]
+  - apiGroups: [apps]
+    resources: [replicasets, deployments, statefulsets, daemonsets]
+    verbs: [get, list, watch]
+  - apiGroups: [batch]
+    resources: [jobs, cronjobs]
+    verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: nex-agent
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: nex-agent
+subjects:
+  - kind: ServiceAccount
+    name: nex-agent
+    namespace: nex
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: nex-agent-leader
+rules:
+  # create cannot be limited to a name; get/update are limited to the lease.
+  - apiGroups: [coordination.k8s.io]
+    resources: [leases]
+    verbs: [create]
+  - apiGroups: [coordination.k8s.io]
+    resources: [leases]
+    resourceNames: [nex-agent-events]
+    verbs: [get, update]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: nex-agent-leader
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: nex-agent-leader
+subjects:
+  - kind: ServiceAccount
+    name: nex-agent
+    namespace: nex

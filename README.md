@@ -74,6 +74,14 @@ Create an ingest token and run the agent there (see [docs/agent.md](docs/agent.m
 docker compose exec nex-server nexctl token create --kind ingest --name web-2
 ```
 
+### Kubernetes
+
+Install the server (StatefulSet) and an agent on every node (DaemonSet) with
+the Helm chart in [`deploy/helm/nex`](deploy/helm/nex) or the manifests in
+[`deploy/kubernetes`](deploy/kubernetes). Agents collect container logs, pod
+metadata, cluster events and kubelet metrics: see
+[docs/kubernetes.md](docs/kubernetes.md).
+
 ## Configuration
 
 nex reads one file, `nex.yaml`, shared by the server and the agent, and any
@@ -113,6 +121,7 @@ nex-server config validate
 - [Connecting your applications (OpenTelemetry, log/trace linking)](docs/instrumentation.md)
 - [Agent: what it collects, delivery guarantees, running it](docs/agent.md)
 - [Integrations: nginx, Caddy, PostgreSQL, MySQL, Redis](docs/integrations.md)
+- [Kubernetes: Helm chart, manifests, pod logs, metadata, events](docs/kubernetes.md)
 - [Dashboard guide](docs/dashboard.md)
 - [Incidents: detection, grouping, root cause](docs/incidents.md)
 - [AI features (optional): incident summaries, ask your data](docs/ai.md)

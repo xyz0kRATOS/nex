@@ -1,0 +1,22 @@
+# Optional: expose the dashboard. Enable it in kustomization.yaml and set
+# your host and TLS secret. OTLP/gRPC (4317) is for agents inside the
+# cluster; it does not need to be exposed.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: nex-server
+spec:
+  rules:
+    - host: nex.example.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: nex-server
+                port:
+                  name: http
+  # tls:
+  #   - hosts: [nex.example.com]
+  #     secretName: nex-tls

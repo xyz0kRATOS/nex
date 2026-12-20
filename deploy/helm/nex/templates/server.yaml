@@ -1,0 +1,187 @@
+{{- if .Values.server.enabled }}
+{{- $s := .Values.server }}
+{{- if and (not $s.existingSecret) (or $s.adminPassword $s.aiApiKey) }}
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ include "nex.server.name" . }}
+  labels:
+    {{- include "nex.labels" . | nindent 4 }}
+type: Opaque
+data:
+  {{- if $s.adminPassword }}
+  admin-password: {{ $s.adminPassword | b64enc | quote }}
+  {{- end }}
+  {{- if $s.aiApiKey }}
+  ai-api-key: {{ $s.aiApiKey | b64enc | quote }}
+  {{- end }}
+---
+{{- end }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "nex.server.name" . }}
+  labels:
+    {{- include "nex.labels" . | nindent 4 }}
+    {{- include "nex.server.selector" . | nindent 4 }}
+spec:
+  type: {{ $s.service.type }}
+  selector:
+    {{- include "nex.server.selector" . | nindent 4 }}
+  ports:
+    - name: http
+      port: {{ $s.service.httpPort }}
+      targetPort: http
+    - name: otlp-grpc
+      port: {{ $s.service.otlpPort }}
+      targetPort: otlp-grpc
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ include "nex.server.name" . }}
+  labels:
+    {{- include "nex.labels" . | nindent 4 }}
+    {{- include "nex.server.selector" . | nindent 4 }}
+spec:
+  serviceName: {{ include "nex.server.name" . }}
+  replicas: 1 # SQLite on one volume: nex-server does not scale horizontally
+  selector:
+    matchLabels:
+      {{- include "nex.server.selector" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "nex.labels" . | nindent 8 }}
+        {{- include "nex.server.selector" . | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: nex-server
+          image: "{{ $s.image.repository }}:{{ default .Chart.AppVersion $s.image.tag }}"
+          imagePullPolicy: {{ $s.image.pullPolicy }}
+          ports:
+            - name: http
+              containerPort: 8080
+            - name: otlp-grpc
+              containerPort: 4317
+          env:
+            - name: NEX_LOG_LEVEL
+              value: {{ $s.logLevel | quote }}
+            - name: NEX_SERVER_DATA_DIR
+              value: /var/lib/nex
+            - name: NEX_SERVER_AUTH_BOOTSTRAP_ADMIN_EMAIL
+              value: {{ $s.adminEmail | quote }}
+            - name: NEX_SERVER_AUTH_BOOTSTRAP_ADMIN_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "nex.server.secret" . }}
+                  key: admin-password
+                  optional: true
+            - name: NEX_SERVER_AI_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "nex.server.secret" . }}
+                  key: ai-api-key
+                  optional: true
+            {{- if $s.aiApiKey }}
+            - name: NEX_SERVER_AI_ENABLED
+              value: "true"
+            {{- end }}
+            {{- range $k, $v := $s.env }}
+            - name: {{ $k }}
+              value: {{ $v | quote }}
+            {{- end }}
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/nex
+            - name: tmp
+              mountPath: /tmp
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 20
+          resources:
+            {{- toYaml $s.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+      volumes:
+        - name: tmp
+          emptyDir: {}
+      {{- with $s.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $s.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $s.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: [ReadWriteOnce]
+        {{- if $s.persistence.storageClassName }}
+        storageClassName: {{ $s.persistence.storageClassName | quote }}
+        {{- end }}
+        resources:
+          requests:
+            storage: {{ $s.persistence.size }}
+{{- if $s.ingress.enabled }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ include "nex.server.name" . }}
+  labels:
+    {{- include "nex.labels" . | nindent 4 }}
+  {{- with $s.ingress.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- if $s.ingress.className }}
+  ingressClassName: {{ $s.ingress.className }}
+  {{- end }}
+  rules:
+    - host: {{ $s.ingress.host | quote }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ include "nex.server.name" . }}
+                port:
+                  name: http
+  {{- with $s.ingress.tls }}
+  tls:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+{{- end }}
+{{- end }}

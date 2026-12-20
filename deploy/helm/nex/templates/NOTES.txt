@@ -1,0 +1,18 @@
+nex is installed in namespace {{ .Release.Namespace }}.
+
+Dashboard:
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "nex.server.name" . }} 8080:{{ .Values.server.service.httpPort }}
+  then open http://localhost:8080 and sign in as {{ .Values.server.adminEmail }}.
+{{- if not (or .Values.server.adminPassword .Values.server.existingSecret) }}
+  The generated admin password is in the server log:
+  kubectl -n {{ .Release.Namespace }} logs {{ include "nex.server.name" . }}-0 | grep -i password
+{{- end }}
+{{- if and .Values.agent.enabled (not (or .Values.agent.token .Values.agent.existingSecret)) }}
+
+Agents wait for an ingest token. Create one and store it:
+  TOKEN=$(kubectl -n {{ .Release.Namespace }} exec {{ include "nex.server.name" . }}-0 -- nexctl token create --kind ingest --name k8s-agents)
+  kubectl -n {{ .Release.Namespace }} create secret generic {{ include "nex.agent.secret" . }} --from-literal=token="$TOKEN"
+{{- end }}
+
+Applications send OTLP to {{ include "nex.agent.name" . }}.{{ .Release.Namespace }}.svc:4317 (gRPC) or :4318 (HTTP).
+Docs: https://github.com/xyz0kRATOS/nex/blob/main/docs/kubernetes.md

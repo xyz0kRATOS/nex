@@ -1,0 +1,231 @@
+{{- if .Values.agent.enabled }}
+{{- $a := .Values.agent }}
+{{- $k := $a.kubernetes }}
+{{- if and $a.token (not $a.existingSecret) }}
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ include "nex.agent.secret" . }}
+  labels:
+    {{- include "nex.labels" . | nindent 4 }}
+type: Opaque
+data:
+  token: {{ $a.token | b64enc | quote }}
+---
+{{- end }}
+# Pods send OTLP to <this service>:4317/4318; internalTrafficPolicy: Local
+# keeps it on the sender's node so the agent can tell which pod sent it.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "nex.agent.name" . }}
+  labels:
+    {{- include "nex.labels" . | nindent 4 }}
+    {{- include "nex.agent.selector" . | nindent 4 }}
+spec:
+  internalTrafficPolicy: Local
+  selector:
+    {{- include "nex.agent.selector" . | nindent 4 }}
+  ports:
+    - name: otlp-grpc
+      port: 4317
+      targetPort: otlp-grpc
+    - name: otlp-http
+      port: 4318
+      targetPort: otlp-http
+---
+# Runs as root (container logs are root-readable only) with no
+# capabilities, no privilege escalation, a read-only root filesystem and
+# read-only host mounts; see docs/kubernetes.md#security.
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: {{ include "nex.agent.name" . }}
+  labels:
+    {{- include "nex.labels" . | nindent 4 }}
+    {{- include "nex.agent.selector" . | nindent 4 }}
+spec:
+  selector:
+    matchLabels:
+      {{- include "nex.agent.selector" . | nindent 6 }}
+  updateStrategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 1
+  template:
+    metadata:
+      labels:
+        {{- include "nex.labels" . | nindent 8 }}
+        {{- include "nex.agent.selector" . | nindent 8 }}
+    spec:
+      serviceAccountName: {{ include "nex.agent.name" . }}
+      terminationGracePeriodSeconds: 30
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- if $a.priorityClassName }}
+      priorityClassName: {{ $a.priorityClassName }}
+      {{- end }}
+      securityContext:
+        runAsUser: 0
+        runAsGroup: 0
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: nex-agent
+          image: "{{ $a.image.repository }}:{{ default .Chart.AppVersion $a.image.tag }}"
+          imagePullPolicy: {{ $a.image.pullPolicy }}
+          ports:
+            - name: otlp-grpc
+              containerPort: 4317
+            - name: otlp-http
+              containerPort: 4318
+          env:
+            - name: NODE_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.nodeName
+            - name: NODE_IP
+              valueFrom:
+                fieldRef:
+                  fieldPath: status.hostIP
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            - name: POD_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+            - name: NEX_HOSTNAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.nodeName
+            - name: NEX_LOG_LEVEL
+              value: {{ $a.logLevel | quote }}
+            - name: NEX_AGENT_SERVER_ENDPOINT
+              value: {{ default (printf "%s:%v" (include "nex.server.name" .) .Values.server.service.otlpPort) $a.serverEndpoint | quote }}
+            - name: NEX_AGENT_SERVER_INSECURE
+              value: {{ $a.serverInsecure | quote }}
+            {{- if $a.serverCAFile }}
+            - name: NEX_AGENT_SERVER_CA_FILE
+              value: {{ $a.serverCAFile | quote }}
+            {{- end }}
+            - name: NEX_AGENT_SERVER_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "nex.agent.secret" . }}
+                  key: token
+            - name: NEX_AGENT_RECEIVERS_OTLP_GRPC_LISTEN
+              value: 0.0.0.0:4317
+            - name: NEX_AGENT_RECEIVERS_OTLP_HTTP_LISTEN
+              value: 0.0.0.0:4318
+            - name: NEX_AGENT_COLLECTORS_HOST_ROOT_PATH
+              value: /hostfs
+            - name: NEX_AGENT_COLLECTORS_DOCKER_ENABLED
+              value: "false"
+            - name: NEX_AGENT_COLLECTORS_KUBERNETES_ENABLED
+              value: "true"
+            - name: NEX_AGENT_COLLECTORS_KUBERNETES_LOGS
+              value: {{ $k.logs | quote }}
+            - name: NEX_AGENT_COLLECTORS_KUBERNETES_EXCLUDE_NAMESPACES
+              value: {{ join "," $k.excludeNamespaces | quote }}
+            - name: NEX_AGENT_COLLECTORS_KUBERNETES_METADATA
+              value: {{ $k.metadata | quote }}
+            - name: NEX_AGENT_COLLECTORS_KUBERNETES_EVENTS
+              value: {{ $k.events | quote }}
+            - name: NEX_AGENT_COLLECTORS_KUBERNETES_LEASE_NAME
+              value: {{ include "nex.leaseName" . | quote }}
+            - name: NEX_AGENT_COLLECTORS_KUBERNETES_KUBELET_METRICS
+              value: {{ $k.kubeletMetrics | quote }}
+            - name: NEX_AGENT_COLLECTORS_KUBERNETES_KUBELET_INSECURE_SKIP_VERIFY
+              value: {{ $k.kubeletInsecureSkipVerify | quote }}
+            - name: NEX_AGENT_COLLECTORS_KUBERNETES_PROMETHEUS_DISCOVERY
+              value: {{ $k.prometheusDiscovery | quote }}
+            {{- range $key, $v := $a.env }}
+            - name: {{ $key }}
+              value: {{ $v | quote }}
+            {{- end }}
+          volumeMounts:
+            - name: state
+              mountPath: /var/lib/nex-agent
+            - name: varlogpods
+              mountPath: /var/log/pods
+              readOnly: true
+            - name: varlogcontainers
+              mountPath: /var/log/containers
+              readOnly: true
+            {{- if $a.hostRootfs }}
+            - name: hostfs
+              mountPath: /hostfs
+              readOnly: true
+              mountPropagation: HostToContainer
+            {{- else }}
+            - name: proc
+              mountPath: /hostfs/proc
+              readOnly: true
+            - name: sys
+              mountPath: /hostfs/sys
+              readOnly: true
+            {{- end }}
+            {{- if $a.mountDockerContainers }}
+            - name: dockercontainers
+              mountPath: /var/lib/docker/containers
+              readOnly: true
+            {{- end }}
+          livenessProbe:
+            exec:
+              command: [/usr/local/bin/nex-agent, healthcheck]
+            initialDelaySeconds: 15
+            periodSeconds: 30
+          resources:
+            {{- toYaml $a.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+      volumes:
+        - name: state
+          hostPath:
+            path: /var/lib/nex-agent
+            type: DirectoryOrCreate
+        - name: varlogpods
+          hostPath:
+            path: /var/log/pods
+            type: Directory
+        - name: varlogcontainers
+          hostPath:
+            path: /var/log/containers
+            type: Directory
+        {{- if $a.hostRootfs }}
+        - name: hostfs
+          hostPath:
+            path: /
+            type: Directory
+        {{- else }}
+        - name: proc
+          hostPath:
+            path: /proc
+            type: Directory
+        - name: sys
+          hostPath:
+            path: /sys
+            type: Directory
+        {{- end }}
+        {{- if $a.mountDockerContainers }}
+        - name: dockercontainers
+          hostPath:
+            path: /var/lib/docker/containers
+            type: Directory
+        {{- end }}
+      {{- with $a.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $a.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+{{- end }}

@@ -121,6 +121,7 @@ These `agent` sections are described in detail elsewhere:
 |---|---|---|
 | `agent.collectors.prometheus` | Scrape `/metrics` endpoints (static targets and labelled Docker containers) | [agent.md](agent.md#prometheus-scraping) |
 | `agent.collectors.eventlog` | Windows Event Log channels | [agent.md](agent.md#windows-event-log) |
+| `agent.collectors.kubernetes` | Pod logs, pod metadata, cluster events, kubelet metrics, annotated-pod scraping | [kubernetes.md](kubernetes.md#configuration) |
 | `agent.collectors.files[].format` | Log parser for a file (`auto`, `nginx`, `postgres`, `mysql`, `redis`, `caddy`) | [integrations.md](integrations.md#log-parsers) |
 | `agent.integrations` | Presets for nginx, Caddy, PostgreSQL, MySQL and Redis | [integrations.md](integrations.md) |
 | `agent.redaction` | Mask secrets and personal data before export | [agent.md](agent.md#sensitive-data-redaction) |

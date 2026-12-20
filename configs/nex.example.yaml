@@ -126,6 +126,38 @@ agent:
       # Windows only (ignored elsewhere). Security needs an administrator or LocalSystem.
       enabled: true
       channels: [Application, System]
+    kubernetes:
+      # Pod logs, pod metadata (k8s.* attributes), cluster events and kubelet
+      # metrics when running as a DaemonSet; see docs/kubernetes.md.
+      enabled: false
+      auto_detect: true # turn on when KUBERNETES_SERVICE_HOST is set (i.e. in a pod)
+      node_name: "" # empty: $NODE_NAME (downward API), else the host name
+      api_server: "" # empty: https://$KUBERNETES_SERVICE_HOST:$KUBERNETES_SERVICE_PORT
+      token_file: /var/run/secrets/kubernetes.io/serviceaccount/token # re-read as it rotates
+      ca_file: /var/run/secrets/kubernetes.io/serviceaccount/ca.crt
+      insecure_skip_verify: false
+      max_response_bytes: 32MiB # one API response or watch event
+      logs: true # tail <log_path>/<ns>_<pod>_<uid>/<container>/<n>.log (CRI and json-file)
+      log_path: /var/log/pods
+      exclude_namespaces: []
+      metadata: true # watch this node's pods for k8s.* attributes
+      # Pod labels copied to k8s.pod.label.<key>.
+      pod_labels:
+        - app
+        - app.kubernetes.io/name
+        - app.kubernetes.io/instance
+        - app.kubernetes.io/version
+        - app.kubernetes.io/component
+        - app.kubernetes.io/part-of
+      events: true # cluster events as logs, from one agent elected via a Lease
+      leader_election: true # false: every agent with events: true collects them
+      lease_namespace: "" # empty: the agent's own namespace
+      lease_name: nex-agent-events
+      kubelet_metrics: true # pod/container CPU and memory from /stats/summary
+      kubelet_endpoint: "" # empty: https://$NODE_IP:10250
+      kubelet_insecure_skip_verify: false # many kubelets use self-signed certificates
+      kubelet_interval: 30s
+      prometheus_discovery: true # scrape pods annotated prometheus.io/scrape: "true"
   # Presets for well-known software; see docs/integrations.md.
   integrations: []
   # integrations:

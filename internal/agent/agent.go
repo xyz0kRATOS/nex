@@ -23,6 +23,7 @@ import (
 	"github.com/xyz0kRATOS/nex/internal/agent/collector/eventlog"
 	"github.com/xyz0kRATOS/nex/internal/agent/collector/filetail"
 	"github.com/xyz0kRATOS/nex/internal/agent/collector/host"
+	"github.com/xyz0kRATOS/nex/internal/agent/collector/kubernetes"
 	"github.com/xyz0kRATOS/nex/internal/agent/collector/prom"
 	"github.com/xyz0kRATOS/nex/internal/agent/exporter"
 	"github.com/xyz0kRATOS/nex/internal/agent/hostinfo"
@@ -101,6 +102,18 @@ func Run(ctx context.Context, l config.Loaded, log *slog.Logger) error {
 	}
 	pipe := pipeline.New(pcfg, exp, sp, log.With("component", "pipeline"))
 
+	var k8s *kubernetes.Collector
+	if kc := cfg.Collectors.Kubernetes; kc.Active(os.Getenv) {
+		k8s, err = kubernetes.New(kubernetes.Options{
+			Config: kc, Sink: pipe, HostAttrs: hostAttrs, DataDir: cfg.DataDir,
+			UserAgent: "nex-agent/" + version.Version, Log: log.With("component", "kubernetes"),
+		})
+		if err != nil {
+			return fmt.Errorf("kubernetes: %w", err)
+		}
+		hostAttrs = k8s.HostAttrs() // adds k8s.node.name
+	}
+
 	self := newSelfMonitor(pipe, hostAttrs, 30*time.Second, log)
 	collectors := []collector{self}
 	cc := cfg.Collectors
@@ -111,18 +124,31 @@ func Run(ctx context.Context, l config.Loaded, log *slog.Logger) error {
 	}
 	var dockerC *docker.Collector
 	if cc.Docker.Enabled {
-		dockerC = docker.New(cc.Docker, pipe, hostAttrs, cfg.DataDir, log.With("component", "docker"))
+		var sink docker.Sink = pipe
+		if k8s != nil && cc.Kubernetes.Metadata {
+			sink = k8s.Store().WrapDockerSink(pipe) // pods on the Docker runtime (cri-dockerd)
+		}
+		dockerC = docker.New(cc.Docker, sink, hostAttrs, cfg.DataDir, log.With("component", "docker"))
 		collectors = append(collectors, dockerC)
 	}
 	if len(files) > 0 {
 		collectors = append(collectors, filetail.New(files, pipe, hostAttrs, cfg.DataDir, log.With("component", "files")))
 	}
-	if len(cc.Prometheus.Targets)+len(presetTargets) > 0 || (dockerC != nil && cc.Prometheus.DockerDiscovery) {
-		var discover prom.Discoverer
-		if dockerC != nil {
-			discover = dockerTargets(dockerC)
+	if k8s != nil {
+		for _, r := range k8s.Runners() {
+			collectors = append(collectors, r)
 		}
-		pc, err := prom.New(cc.Prometheus, presetTargets, pipe, hostAttrs, discover, "nex-agent/"+version.Version, log.With("component", "prometheus"))
+	}
+	dockerDisc := dockerC != nil && cc.Prometheus.DockerDiscovery
+	k8sDisc := k8s != nil && cc.Kubernetes.Metadata && cc.Kubernetes.PrometheusDiscovery
+	if len(cc.Prometheus.Targets)+len(presetTargets) > 0 || dockerDisc || k8sDisc {
+		var discover prom.Discoverer
+		if dockerDisc || k8sDisc {
+			discover = discoverTargets(dockerC, dockerDisc, k8s, k8sDisc)
+		}
+		promCfg := cc.Prometheus
+		promCfg.DockerDiscovery = discover != nil // gates the discoverer, which covers pods too
+		pc, err := prom.New(promCfg, presetTargets, pipe, hostAttrs, discover, "nex-agent/"+version.Version, log.With("component", "prometheus"))
 		if err != nil {
 			return err
 		}
@@ -132,7 +158,11 @@ func Run(ctx context.Context, l config.Loaded, log *slog.Logger) error {
 		collectors = append(collectors, eventlog.New(cc.EventLog, pipe, hostAttrs, cfg.DataDir, log.With("component", "eventlog")))
 	}
 	if cfg.Receivers.OTLP.Enabled {
-		collectors = append(collectors, &receiverRunner{receiver.New(cfg.Receivers.OTLP, pipe, hostAttrs, log.With("component", "otlp"))})
+		rcv := receiver.New(cfg.Receivers.OTLP, pipe, hostAttrs, log.With("component", "otlp"))
+		if k8s != nil && cc.Kubernetes.Metadata {
+			rcv.PeerEnricher = k8s.Store().EnrichFromPeer // OTLP from pods gets k8s.* attributes
+		}
+		collectors = append(collectors, &receiverRunner{rcv})
 	}
 
 	names := make([]string, len(collectors))
@@ -192,6 +222,25 @@ func Run(ctx context.Context, l config.Loaded, log *slog.Logger) error {
 	st := pipe.Stats()
 	log.Info("pipeline flushed", "sent", st.Sent, "spooled_batches", st.Spool.Batches, "dropped_items", st.DroppedItems)
 	return fatal
+}
+
+// discoverTargets merges Docker label and Kubernetes pod annotation scrape
+// discovery.
+func discoverTargets(d *docker.Collector, useDocker bool, k *kubernetes.Collector, useK8s bool) prom.Discoverer {
+	var dock prom.Discoverer
+	if useDocker {
+		dock = dockerTargets(d)
+	}
+	return func() []prom.Container {
+		var out []prom.Container
+		if dock != nil {
+			out = dock()
+		}
+		if useK8s {
+			out = append(out, k.Store().ScrapeTargets()...)
+		}
+		return out
+	}
 }
 
 // dockerTargets adapts the Docker collector's container list for scrape

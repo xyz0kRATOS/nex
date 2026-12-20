@@ -201,6 +201,8 @@ type AgentCollectors struct {
 	Prometheus PrometheusCollector `yaml:"prometheus"`
 	// EventLog reads the Windows Event Log (Windows only).
 	EventLog EventLogCollector `yaml:"eventlog"`
+	// Kubernetes collects pod logs, metadata, events and kubelet metrics.
+	Kubernetes KubernetesCollector `yaml:"kubernetes"`
 }
 
 // HostCollector gathers host metrics.
@@ -275,6 +277,7 @@ func Default() Config {
 				Docker:     DockerCollector{Enabled: true, Interval: Duration(10 * time.Second)},
 				Prometheus: defaultPrometheus(),
 				EventLog:   defaultEventLog(),
+				Kubernetes: defaultKubernetes(),
 			},
 			Redaction: defaultRedaction(),
 			Pipeline: PipelineConfig{

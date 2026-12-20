@@ -32,6 +32,7 @@ func TestExampleConfigMatchesDefaults(t *testing.T) {
 	want.Agent.Collectors.Files = []FileCollector{}
 	want.Agent.Collectors.Prometheus.Targets = []ScrapeTarget{}
 	want.Agent.Integrations = []Integration{}
+	want.Agent.Collectors.Kubernetes.ExcludeNamespaces = []string{}
 	want.Agent.Redaction.Custom = []RedactionRule{}
 	want.Agent.Redaction.DropKeys, want.Agent.Redaction.HashKeys = []string{}, []string{}
 	want.Agent.Resource = map[string]string{}

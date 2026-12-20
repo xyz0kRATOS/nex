@@ -10,7 +10,9 @@ import (
 	"sync"
 	"testing"
 
+	commonpb "go.opentelemetry.io/proto/otlp/common/v1"
 	logspb "go.opentelemetry.io/proto/otlp/logs/v1"
+	resourcepb "go.opentelemetry.io/proto/otlp/resource/v1"
 
 	"github.com/xyz0kRATOS/nex/internal/config"
 	"github.com/xyz0kRATOS/nex/internal/otlpx"
@@ -198,5 +200,70 @@ func TestExclude(t *testing.T) {
 	}
 	for _, f := range c.files {
 		_ = f.f.Close()
+	}
+}
+
+// prefixDecoder is a toy container-runtime framing: "<stream> <P|F> <text>"
+// (stdout only buffers partial lines; enough for the test).
+type prefixDecoder struct{ partial string }
+
+func (d *prefixDecoder) Decode(line string) (Decoded, bool) {
+	stream, rest, _ := strings.Cut(line, " ")
+	tag, text, _ := strings.Cut(rest, " ")
+	if stream != "stdout" {
+		return Decoded{Text: text, Stream: stream}, true
+	}
+	if tag == "P" {
+		d.partial += text
+		return Decoded{}, false
+	}
+	text, d.partial = d.partial+text, ""
+	return Decoded{Text: text, Stream: stream}, true
+}
+
+func (d *prefixDecoder) Flush() (Decoded, bool) {
+	if d.partial == "" {
+		return Decoded{}, false
+	}
+	t := d.partial
+	d.partial = ""
+	return Decoded{Text: t, Stream: "stdout"}, true
+}
+
+func (d *prefixDecoder) Pending() bool { return d.partial != "" }
+
+func TestDynamicFilesWithDecoder(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "app.log")
+	write(t, p, "")
+	s := &sink{}
+	described := 0
+	c := NewDynamic(Dynamic{
+		Name:           "dyn",
+		CheckpointFile: "dyn.json",
+		Discover:       func() []string { return []string{p} },
+		Describe: func(path string) (*resourcepb.Resource, string, []*commonpb.KeyValue) {
+			described++
+			return &resourcepb.Resource{Attributes: []*commonpb.KeyValue{otlpx.Str("service.name", "dyn-svc")}}, "", nil
+		},
+		NewDecoder: func(string) Decoder { return &prefixDecoder{} },
+	}, s, nil, dir, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if c.Name() != "dyn" {
+		t.Fatal(c.Name())
+	}
+	step(c)
+	write(t, p, "stdout P hel\nstderr F oops\nstdout F lo\nstdout P tail")
+	step(c)
+	s.mu.Lock()
+	svc := append([]string(nil), s.svc...)
+	s.mu.Unlock()
+	// Per-stream joining: stdout's split line is re-joined around stderr's.
+	eq(t, s.take(), "hello", "oops", "tail")
+	if described == 0 || len(svc) == 0 || svc[0] != "dyn-svc" {
+		t.Fatalf("Describe not used: %v", svc)
+	}
+	c.saveCheckpoints()
+	if _, err := os.Stat(filepath.Join(dir, "dyn.json")); err != nil {
+		t.Fatalf("checkpoint file: %v", err)
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"testing"
 	"time"
 
@@ -53,6 +54,12 @@ func TestEndToEnd(t *testing.T) {
 	cfg := config.AgentOTLPReceiver{Enabled: true, GRPCListen: freePort(t), HTTPListen: freePort(t)}
 	defaults := []*commonpb.KeyValue{otlpx.Str("host.name", "box-1"), otlpx.Str("service.name", "fallback")}
 	recv := New(cfg, pipe, defaults, log)
+	// Stands in for Kubernetes pod lookup by source IP.
+	recv.PeerEnricher = func(peer netip.Addr, res *resourcepb.Resource) {
+		if peer == netip.MustParseAddr("127.0.0.1") {
+			res.Attributes = append(res.Attributes, otlpx.Str("k8s.pod.name", "pod-x"))
+		}
+	}
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -113,11 +120,11 @@ func TestEndToEnd(t *testing.T) {
 		t.Fatalf("received %d records, want 2", len(got))
 	}
 	g := got["via grpc"].Attributes
-	if otlpx.Get(g, "service.name") != "payments" || otlpx.Get(g, "host.name") != "box-1" {
+	if otlpx.Get(g, "service.name") != "payments" || otlpx.Get(g, "host.name") != "box-1" || otlpx.Get(g, "k8s.pod.name") != "pod-x" {
 		t.Errorf("grpc resource not enriched correctly: %v", g)
 	}
 	h := got["via http"].Attributes
-	if otlpx.Get(h, "service.name") != "fallback" || otlpx.Get(h, "host.name") != "box-1" {
+	if otlpx.Get(h, "service.name") != "fallback" || otlpx.Get(h, "host.name") != "box-1" || otlpx.Get(h, "k8s.pod.name") != "pod-x" {
 		t.Errorf("http resource not enriched correctly: %v", h)
 	}
 }
