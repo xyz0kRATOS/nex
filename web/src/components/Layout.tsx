@@ -6,6 +6,7 @@ import { useTheme } from "../lib/theme";
 import { useMe } from "../lib/auth";
 import { TimeRangePicker } from "./TimeRangePicker";
 import { OpenIncidentsPill } from "../pages/Incidents";
+import { CopyLinkButton } from "./Share";
 
 const NAV = [
   { to: "/incidents", label: "Incidents", icon: "◆" },
@@ -16,6 +17,8 @@ const NAV = [
   { to: "/traces", label: "Traces", icon: "⇶" },
   { to: "/metrics", label: "Metrics", icon: "∿" },
   { to: "/infra", label: "Infrastructure", icon: "▣" },
+  { to: "/dashboards", label: "Dashboards", icon: "▦" },
+  { to: "/slos", label: "SLOs", icon: "◎" },
 ] as const;
 
 /** Sidebar shell for all signed-in pages. */
@@ -90,6 +93,7 @@ export function Page({
         <h1>{title}</h1>
         <span className="spacer" />
         {actions}
+        <CopyLinkButton />
         {!noTime && <TimeRangePicker />}
       </header>
       <div className="content">{children}</div>

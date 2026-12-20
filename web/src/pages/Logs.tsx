@@ -8,6 +8,8 @@ import { Empty, ErrorBox, Loading, Panel, Severity } from "../components/common"
 import { apiRange } from "../lib/time";
 import { fmtNum, fmtTime } from "../lib/format";
 import { useRange, useSearchParams, useSetSearch } from "../lib/hooks";
+import { SavedSearches } from "../components/SavedSearches";
+import { ExportLinks } from "../components/Share";
 
 const MAX_TAIL = 2000;
 
@@ -60,6 +62,7 @@ export function LogsPage() {
         <button className="btn" type="button" onClick={() => setHelp(!help)}>
           Syntax
         </button>
+        <SavedSearches q={q} />
       </form>
       {help && <SyntaxHelp />}
       {live ? (
@@ -123,6 +126,7 @@ function SearchResults({ q, onFilter }: { q: string; onFilter: (q: string) => vo
       title="Results"
       sub={`${fmtNum(logs.length)}${res.hasNextPage ? "+" : ""} records, newest first`}
       bodyClass=""
+      actions={<ExportLinks path="/logs" params={{ ...r, q, limit: 10000 }} />}
     >
       {logs.length === 0 ? (
         <Empty>No logs match in this time range.</Empty>

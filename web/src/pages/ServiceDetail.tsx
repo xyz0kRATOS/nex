@@ -2,7 +2,17 @@ import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useParams } from "@tanstack/react-router";
 import { api } from "../api/client";
-import type { ErrorGroup, LogResult, MetricResult, NexEvent, REDPoint, ServiceSummary } from "../api/types";
+import type {
+  DeployCheck,
+  ErrorGroup,
+  LogResult,
+  MetricResult,
+  NexEvent,
+  REDPoint,
+  ServiceSummary,
+} from "../api/types";
+import { eventMarkers } from "../lib/markers";
+import { ExportLinks } from "../components/Share";
 import { Page } from "../components/Layout";
 import { ErrorOrigins, ServiceDeps } from "../components/ServiceDeps";
 import { HealthBreakdown, useHealth } from "../components/Health";
@@ -47,6 +57,11 @@ export function ServiceDetailPage() {
     queryFn: () => api.get<{ events: NexEvent[] }>("/events", { ...r, service: name }),
     ...q,
   });
+  const deploys = useQuery({
+    queryKey: ["deploys", name, r],
+    queryFn: () => api.get<{ deploys: DeployCheck[] }>(`/services/${encodeURIComponent(name)}/deploys`, r),
+    ...q,
+  });
   const errors = useQuery({
     queryKey: ["errors", name, r],
     queryFn: () => api.get<{ errors: ErrorGroup[] }>("/errors", { ...r, service: name, limit: 10 }),
@@ -88,11 +103,18 @@ export function ServiceDetailPage() {
   const pts = useMemo(() => red.data?.points ?? [], [red.data]);
   const markers = useMemo(
     () =>
-      (events.data?.events ?? [])
-        .filter((e) => ["deploy", "start", "die", "oom", "restart"].includes(e.kind))
-        .map((e) => ({ t: Date.parse(e.time) / 1000, label: e.title })),
-    [events.data],
+      eventMarkers(
+        events.data?.events ?? [],
+        ["deploy", "start", "die", "oom", "restart"],
+        deploys.data?.deploys,
+      ),
+    [events.data, deploys.data],
   );
+  const verdicts = useMemo(
+    () => new Map((deploys.data?.deploys ?? []).map((d) => [`${d.event.time}|${d.event.title}`, d])),
+    [deploys.data],
+  );
+  const regressions = (deploys.data?.deploys ?? []).filter((d) => d.verdict === "regression");
   const redData = useMemo(() => {
     const t = pts.map((p) => Date.parse(p.time) / 1000);
     return {
@@ -154,9 +176,25 @@ export function ServiceDetailPage() {
         />
       </div>
 
+      {regressions.length > 0 && (
+        <div className="banner err">
+          <strong className="err">Possible regression after deploy</strong>
+          {regressions.slice(0, 3).map((d) => (
+            <div key={d.event.time} className="help">
+              <span className="mono">{d.event.title}</span> at {fmtTime(d.event.time)}:{" "}
+              {(d.reasons ?? []).join(", ")} (first {Math.round(d.window_seconds / 60)} min vs the{" "}
+              {Math.round(d.window_seconds / 60)} min before)
+            </div>
+          ))}
+        </div>
+      )}
       {red.error && <ErrorBox error={red.error} />}
       <div className="grid cols-3" style={{ marginBottom: 12 }}>
-        <Panel title="Throughput" sub="requests/s">
+        <Panel
+          title="Throughput"
+          sub="requests/s"
+          actions={<ExportLinks path={`/services/${encodeURIComponent(name)}/red`} params={{ ...r, step }} />}
+        >
           {red.isPending ? (
             <Loading />
           ) : (
@@ -352,6 +390,9 @@ export function ServiceDetailPage() {
                       <span className="badge">{e.kind}</span>
                     </td>
                     <td>{e.title}</td>
+                    <td className="nowrap">
+                      <DeployVerdict check={verdicts.get(`${e.time}|${e.title}`)} />
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -361,4 +402,35 @@ export function ServiceDetailPage() {
       )}
     </Page>
   );
+}
+
+function DeployVerdict({ check }: { check?: DeployCheck }) {
+  if (!check) return null;
+  const title = `${Math.round(check.window_seconds / 60)} min before → after: error rate ${fmtPct(check.before.error_rate)} → ${fmtPct(check.after.error_rate)}, p95 ${fmtMs(check.before.p95_ms)} → ${fmtMs(check.after.p95_ms)}`;
+  switch (check.verdict) {
+    case "regression":
+      return (
+        <span className="badge err" title={title}>
+          regression: {(check.reasons ?? []).join(", ")}
+        </span>
+      );
+    case "ok":
+      return (
+        <span className="badge ok" title={title}>
+          no regression
+        </span>
+      );
+    case "pending":
+      return (
+        <span className="badge" title="the comparison window after the deploy hasn't finished yet">
+          checking…
+        </span>
+      );
+    default:
+      return (
+        <span className="badge faint" title="too few requests before or after to compare">
+          not enough traffic
+        </span>
+      );
+  }
 }

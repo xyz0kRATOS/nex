@@ -10,6 +10,7 @@ import { apiRange } from "../lib/time";
 import { fmtMs, fmtTime } from "../lib/format";
 import { exceptionOf } from "../lib/waterfall";
 import { useRange, useSearchParams, useSetSearch } from "../lib/hooks";
+import { ExportLinks } from "../components/Share";
 
 export function TracesPage() {
   const { range, refetchInterval } = useRange();
@@ -102,7 +103,12 @@ export function TracesPage() {
           </button>
         </div>
       </form>
-      <Panel title="Traces" sub={params.sort ? "slowest first" : "newest first"} bodyClass="">
+      <Panel
+        title="Traces"
+        sub={params.sort ? "slowest first" : "newest first"}
+        bodyClass=""
+        actions={<ExportLinks path="/traces" params={{ ...r, ...params, limit: 500 }} />}
+      >
         {traces.isPending ? (
           <Loading />
         ) : traces.error ? (

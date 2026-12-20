@@ -13,6 +13,13 @@ Every read endpoint accepts either:
 `POST /events` accepts an **ingest token** (`nexi_…`) or an admin session, so
 CI can post deploy markers with the same token its agents use.
 
+Creating, changing and deleting saved searches, dashboards, SLOs and log
+metrics needs a **signed-in session** (tokens can't write) and
+`Content-Type: application/json` on every write, `DELETE` included (send
+`{}`). Any user may own private saved searches and dashboards; **shared**
+ones, SLOs and log metrics are admin-only. Owners may delete their own
+objects and admins any shared one. Read tokens see shared objects only.
+
 Errors are JSON: `{"error": "message"}` with a 4xx/5xx status.
 
 ## Time ranges
@@ -50,6 +57,13 @@ The default is the last hour.
 | `GET /services/{name}/error-origins` | `from, to, traces (≤500, default 100)` | Where the service's recent failures started: the deepest failing span of each sampled failing trace, grouped, with `downstream: true` when it is another service. |
 | `GET /events` | `from, to, service, limit` | Container lifecycle events (start, die, oom, restart, health) and deploy markers. |
 | `POST /events` | `{"kind":"deploy","service","title","time"?,"attributes"?}` | Record a deploy (or any) event. |
+| `GET /services/{name}/deploys` | `from, to, window (default 15m, 2m-6h)` | Each deploy of the service in the range (newest first, ≤ 50) with `before` and `after` RED (`calls`, `errors`, `error_rate`, `p95_ms`) over `window` before the deploy and after it (the deploy's own minute is skipped), a `verdict` and `reasons`. |
+
+`verdict` is `regression` when, with at least 20 requests on each side, the
+error rate rose by ≥ 1 point and at least doubled, or p95 grew by ≥ 50% and
+≥ 20 ms; `ok` otherwise; `pending` while the after-window is still running
+(a regression already visible is reported early); `no_data` with too little
+traffic.
 
 ### Incidents
 
@@ -69,6 +83,7 @@ Evidence links are `{type, label, params}`. `type` is one of `logs` (`q`),
 |---|---|---|
 | `GET /logs` | `q, from, to, limit (≤1000), cursor` | Newest first; `next` is the cursor for the following page. |
 | `GET /logs/tail` | `q` | Server-Sent Events: `event: log` per record, `event: dropped` if the client falls behind, `: ping` every 15s. |
+| `GET /logs/count` | `q, from, to, step` | `points`: `[unix_seconds, records]` per bucket (empty buckets are 0). Scans matching records, so ranges are limited to 7 days; use a log-based metric for more. |
 | `GET /errors` | `from, to, service, limit` | Most frequent warning-and-above log signatures (fingerprints) with counts and templates. |
 
 #### Search syntax (`q`)
@@ -102,12 +117,67 @@ service:checkout level:>=warn "payment declined" -timeout trace_id:4bf92f3577b34
 | `GET /metrics` | `service` | Metric names, types, units and the services reporting them. |
 | `GET /metrics/query` | `name, service, host, container, label.KEY=VALUE, from, to, step, agg, group_by` | Series of `[unix_seconds, value]` points. |
 
+Names starting with `log.` are [log-based metrics](slo.md#log-based-metrics):
+they exist only as 1-minute (and 1-hour) rollups, so raw resolution is never
+used for them; chart them with `agg=sum` or `rate`.
+
 `agg` is `avg` (default), `min`, `max`, `sum`, `last` or `rate` (per-second
 increase of a counter; resets are handled). `group_by` takes labels or
 `service`, `host`, `container`, comma-separated. The resolution is chosen
 automatically: raw points for steps under a minute, 1-minute rollups for steps
 under an hour, then 1-hour rollups. The response's `resolution` field says which
 was used. Up to 1,000 points per series and 200 series per query.
+
+### Saved searches and dashboards
+
+| Method and path | Body / params | Notes |
+|---|---|---|
+| `GET /saved-searches` | | Yours and shared ones: `id, name, query, range` (relative, e.g. `1h`) or `from`/`to` (unix ms), `shared`, `mine`. |
+| `POST /saved-searches` | `{"name","query","range"?,"from"?,"to"?,"shared"?}` | |
+| `PUT /saved-searches/{id}` | same | |
+| `DELETE /saved-searches/{id}` | | |
+| `GET /dashboards` | | Yours and shared ones, with their `spec`. |
+| `GET /dashboards/{id}` | `format=json` | `format=json` downloads `{"name","spec"}`, which `POST /dashboards` imports. |
+| `POST /dashboards` | `{"name","shared"?,"spec"}` | |
+| `PUT /dashboards/{id}` | same | |
+| `DELETE /dashboards/{id}` | | |
+
+A dashboard `spec` is `{"range"?: "6h", "panels": [...]}` (≤ 50 panels,
+64 KiB). A panel is `{"id","title","type","w","h", …}` with `w` 1-12 grid
+columns and `h` 1-6 rows, and one source block:
+
+| `type` | Source |
+|---|---|
+| `metric` | `"metric": {"name","service"?,"agg"?,"group_by"?,"labels"?}` (as `/metrics/query`) |
+| `red` | `"red": {"service","operation"?,"show": "rate" \| "errors" \| "latency"}` |
+| `logs` | `"logs": {"q"}`: matching records over time (`/logs/count`) |
+| `stat` | `"stat": {"source": "metric" \| "red" \| "logs", "reduce": "last" \| "avg" \| "sum" \| "min" \| "max"}` plus that source's block |
+
+### SLOs and log metrics
+
+See [SLOs and log-based metrics](slo.md).
+
+| Method and path | Body / params | Returns |
+|---|---|---|
+| `GET /slos` | `service` | Every SLO with `status`: `sli` (null without requests), `good`, `total`, `error_budget`, `budget_remaining`, `burn_rates` (`1h`, `6h`, `24h`), `state` (ok, warning, exhausted, no_data). |
+| `GET /slos/{id}` | | One SLO with `status` and `burndown`: `[unix_seconds, budget_remaining]` over the window. |
+| `POST /slos` | `{"service","operation"?,"kind":"availability"\|"latency","target":0.999,"threshold_ms"?,"window_days":7\|28\|30,"name"?}` | Admin. |
+| `PUT /slos/{id}`, `DELETE /slos/{id}` | | Admin. |
+| `GET /log-metrics` | | Definitions: `name`, `metric` (`log.<name>`), `query`, `group_by_service`. |
+| `POST /log-metrics` | `{"name","query","group_by_service"?,"description"?}` | Admin. At most 100. |
+| `PUT /log-metrics/{id}` | `{"query","group_by_service"?,"description"?}` | Admin; the name can't change. |
+| `DELETE /log-metrics/{id}` | | Admin; counted data stays until retention. |
+
+### Export
+
+`GET /logs`, `/traces`, `/metrics/query`, `/services/{name}/red` and
+`/logs/count` accept `format=csv` or `format=json` and then answer as a
+download (`Content-Disposition: attachment`). JSON is the endpoint's normal
+document; CSV has one row per record or point with a header row. For logs,
+`limit` may go up to 50,000 (default 10,000) and the server pages through the
+results and streams them. In CSV, text cells starting with `=`, `+`, `-`, `@`,
+tab or carriage return are prefixed with `'` so spreadsheets don't run them as
+formulas.
 
 ## OTLP ingestion
 
