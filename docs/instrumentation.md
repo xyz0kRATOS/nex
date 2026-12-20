@@ -8,6 +8,7 @@ three ways to get data in; most setups use all three.
 | Container logs, container and host metrics, restarts/OOM kills | nex-agent's Docker and host collectors | None: run the agent |
 | Traces (and optionally metrics/logs) | OTel SDK in your app → agent's local OTLP receiver | Set two environment variables |
 | Log files outside Docker | nex-agent file collector | One `files` entry in `nex.yaml` |
+| What your website's visitors experience (page loads, Web Vitals, JS errors) | The nex-rum.js script in your pages | One `<script>` tag ([browser monitoring](browser.md)) |
 
 ## 1. Run the agent next to your services
 
@@ -88,6 +89,26 @@ The `service.name` shown in nex comes from:
 Keep them the same for one service (for example, name the Compose service
 `checkout` and set `OTEL_SERVICE_NAME=checkout`), so its logs, metrics and
 traces line up.
+
+## Browser monitoring
+
+To see your site from your visitors' side (page load times, Core Web
+Vitals, JavaScript errors, and which API calls each page made), add the RUM
+script with a browser token:
+
+```sh
+nexctl token create --kind browser --name shop --service shop-web --origin https://shop.example.com
+```
+
+```html
+<script src="https://nex.example.com/rum/nex-rum.js" data-key="nexb_…" async></script>
+```
+
+The script sends a `traceparent` header on same-origin API calls, so your
+backend's OTel SDK continues the page view's trace and the trace waterfall
+shows the browser, the fetch and the server spans together. Use `shop-web`
+(or similar) for the browser service, not a backend's name. Details:
+[Browser monitoring](browser.md).
 
 ## 5. Mark deploys
 

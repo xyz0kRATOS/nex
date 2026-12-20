@@ -17,6 +17,7 @@ const NAV = [
   { to: "/map", label: "Service map", icon: "⌘" },
   { to: "/logs", label: "Logs", icon: "≡" },
   { to: "/errors", label: "Errors", icon: "⚠" },
+  { to: "/browser", label: "Browser", icon: "◫" },
   { to: "/traces", label: "Traces", icon: "⇶" },
   { to: "/metrics", label: "Metrics", icon: "∿" },
   { to: "/infra", label: "Infrastructure", icon: "▣" },

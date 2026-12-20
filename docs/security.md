@@ -36,7 +36,9 @@ container's view instead.
 
 ## Tokens, users and sessions
 
-- API tokens are 32 random characters (`nexi_…` ingest, `nexr_…` read). Only
+- API tokens are 32 random characters (`nexi_…` ingest, `nexr_…` read,
+  `nexb_…` browser; browser tokens are public by design, see
+  [Browser monitoring](#browser-monitoring)). Only
   their SHA-256 hash is stored; the secret is shown once by `nexctl`.
   Revocation takes effect within 30 seconds (verification cache).
 - Ingest tokens can only send telemetry and post events; they cannot read.
@@ -176,6 +178,29 @@ Off by default (`server.ai.enabled: false`). When you enable them:
   the receiver is on a single host. Use a NetworkPolicy to restrict it.
 
 Details: [kubernetes.md](kubernetes.md#security).
+
+## Browser monitoring
+
+`POST /v1/rum` is internet-facing by design: websites' visitors send to it,
+authorized by a browser token (`nexb_…`) that sits in public page source.
+The threat model assumes the token is known to attackers.
+
+| Threat | Mitigation |
+|---|---|
+| Using the token for anything else | Browser tokens only work on `/v1/rum`: OTLP (gRPC and HTTP), `POST /api/v1/events` and all reads check for other kinds. Conversely `/v1/rum` takes only browser tokens, so nobody is tempted to put an ingest token in a page. |
+| Posing as a backend service (fake errors opening incidents for `checkout`, polluting its RED) | The service is fixed on the token at creation (`--service`); the beacon can't choose it. Fake data can only land in that browser service. |
+| Other websites embedding your token | Optional origin allowlist per token (`--origin`, exact or `*.` subdomain): beacons whose `Origin` isn't listed get 403, and CORS headers (`Access-Control-Allow-Origin` with the request origin, no credentials) go only to listed origins. CORS preflights carry no token and are answered for any origin; they grant nothing, since the POST itself is checked (the script sends `text/plain` beacons, which need no preflight). Non-browser clients can forge `Origin`, so this stops misuse through visitors' browsers, not a determined attacker. |
+| Spam and volume | Bodies over `server.rum.max_body_bytes` (64 KiB) are refused before parsing; at most 100 events per beacon; token-bucket limits per token (6000/min) and per client address (120/min, IPv6 per /64, `X-Forwarded-For` only from `trusted_proxies`). The per-address table is capped at 100,000 entries: when it is full of active clients new addresses get 429 rather than growing memory. The server's ingest queue applies backpressure (429) as for OTLP. Per-token ingest quotas (`server.limits` rates, `--rate`) apply to ingest tokens only; these RUM limits take their place for browser tokens. |
+| Cardinality (routes, series, operations) | Routes are normalized on the server (query and fragment dropped, id-like segments become `:id`, at most 20 segments and 200 bytes), and each token is capped at `server.rum.max_routes` (200) distinct routes; more become `/(other)`. Metric labels are only the route; browser, OS and device are reduced to fixed families; span names of fetches use the normalized URL. Only the first 50 cross-origin fetch hosts per token get `server.address`, which names service map nodes for uninstrumented callees. |
+| Oversized or malformed fields | Every field is validated or clamped: ids must be lowercase hex of the right length, enums (navigation type, HTTP method) fall back to defaults, numbers are clamped (durations ≤ 10 min, vitals ≤ 120 s, CLS ≤ 100, status ≤ 999), strings are made valid UTF-8, stripped of control characters and truncated (messages 1,000 bytes, stacks 8 KB, URLs 300). Wrong JSON types reject the beacon. |
+| Timestamps that would create partitions or skew charts | Times are corrected by the beacon's own clock offset (`sent_at` vs server time), events more than an hour older than their beacon or in its future are dropped, and the usual ingest window applies (nothing stamped over an hour ahead or older than retention). |
+| Script injection through stored strings | Everything is stored as plain text and the dashboard renders it as text (React escaping, no HTML rendering); the dashboard's strict CSP is unchanged. |
+| Overwriting backend spans | Beacons choose their own trace and span ids (that is how backend traces link to page views). Spans are keyed by (trace id, span id), so a beacon could replace a span only by guessing a random 64-bit span id of a 128-bit trace id it doesn't know. |
+| The script itself | Served from the nex binary (no third-party CDN), with `Cross-Origin-Resource-Policy: cross-origin`, `Access-Control-Allow-Origin: *` (GET only) and `nosniff`. The content-hashed path is immutable; use it with Subresource Integrity if you like. |
+
+Revoke an abused token with `nexctl token revoke` (effective within 30
+seconds) and issue a new one. Turn the feature off entirely with
+`server.rum.enabled: false`.
 
 ## Container users
 

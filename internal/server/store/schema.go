@@ -268,6 +268,10 @@ CREATE INDEX uptime_results_ts ON uptime_results(ts)`,
 ALTER TABLE api_tokens ADD COLUMN rate_spans INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE api_tokens ADD COLUMN rate_points INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE api_tokens ADD COLUMN rate_bytes INTEGER NOT NULL DEFAULT 0`,
+	// browser (RUM) tokens: the page origins allowed to use one (JSON array,
+	// empty = any) and the service its data is recorded under.
+	`ALTER TABLE api_tokens ADD COLUMN allowed_origins TEXT NOT NULL DEFAULT '';
+ALTER TABLE api_tokens ADD COLUMN browser_service TEXT NOT NULL DEFAULT ''`,
 }
 
 var logsSchema = []string{

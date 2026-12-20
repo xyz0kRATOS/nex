@@ -55,6 +55,7 @@ by underscores. Precedence: defaults < file < environment.
 | `server.prometheus.enabled` | `NEX_SERVER_PROMETHEUS_ENABLED` |
 | `server.limits.logs_per_second` | `NEX_SERVER_LIMITS_LOGS_PER_SECOND` |
 | `agent.sampling.probability` | `NEX_AGENT_SAMPLING_PROBABILITY` |
+| `server.rum.enabled` | `NEX_SERVER_RUM_ENABLED` |
 
 Two extra variables are not config fields:
 
@@ -93,7 +94,8 @@ patterns must compile (RE2 syntax); incident sensitivities must be `low`,
 `medium` or `high` (per-service `error_rate` between 0 and 1);
 `server.http.public_url` must be an absolute http(s) URL;
 `server.alerts.eval_interval` is at least 10s, `notify_timeout` between 1s and
-2m and `uptime_history` at least 1h; and each channel needs a valid name and
+2m and `uptime_history` at least 1h; `server.rum` limits are within the
+ranges listed under [Browser monitoring](#browser-monitoring); and each channel needs a valid name and
 the settings its type requires (for example a webhook `url`, a PagerDuty
 `routing_key`, or an email `smtp_host`, `from` and `to`). See
 [Incidents](incidents.md) for what the detection settings do and
@@ -131,6 +133,7 @@ The Prometheus-compatible query API for Grafana. See [Grafana](grafana.md).
 | `server.prometheus.max_points` | `11000` | Steps per series in a range query (100–100000). |
 | `server.prometheus.max_samples` | `5000000` | Samples loaded plus points computed by one query (10000–500000000); bounds memory. |
 | `server.prometheus.max_concurrent` | `4` | Queries evaluated at once (1–64); others wait up to their timeout. |
+
 ## Limits and sampling
 
 Flood and cardinality protection, and trace sampling. See
@@ -160,7 +163,20 @@ Flood and cardinality protection, and trace sampling. See
 | `agent.sampling.services` | `{}` | Per-service `slow_threshold` (file only). |
 
 Per-token rate overrides live on the token (`nexctl token create|update
---rate logs=…,spans=…,points=…,bytes=…`), not in this file.
+--rate logs=…,spans=…,points=…,bytes=…`), not in this file. They apply to
+ingest tokens only; browser tokens are limited by `server.rum` below.
+
+## Browser monitoring
+
+See [Browser monitoring](browser.md).
+
+| Key | Default | Meaning |
+|---|---|---|
+| `server.rum.enabled` | `true` | Serve `/rum/nex-rum.js` and accept beacons on `POST /v1/rum` (which also needs a browser token). |
+| `server.rum.max_body_bytes` | `64KiB` | Largest beacon (1KiB–1MiB). |
+| `server.rum.token_requests_per_minute` | `6000` | Beacons per browser token, i.e. per site. |
+| `server.rum.ip_requests_per_minute` | `120` | Beacons per client address (IPv6 per /64). |
+| `server.rum.max_routes` | `200` | Distinct page routes per token (1–10000); more are recorded as `/(other)`. |
 
 ## Secrets
 

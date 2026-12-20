@@ -98,6 +98,15 @@ func (c *Config) ValidateServer() error {
 	}
 	errs = append(errs, s.Prometheus.validate())
 	errs = append(errs, s.Limits.validate(), s.Sampling.validate())
+	if rum := s.RUM; rum.MaxBodyBytes < 1<<10 || rum.MaxBodyBytes > 1<<20 {
+		errs = append(errs, errors.New("server.rum.max_body_bytes: must be between 1KiB and 1MiB"))
+	}
+	if s.RUM.TokenRequestsPerMinute < 1 || s.RUM.IPRequestsPerMinute < 1 {
+		errs = append(errs, errors.New("server.rum: token_requests_per_minute and ip_requests_per_minute must be at least 1"))
+	}
+	if s.RUM.MaxRoutes < 1 || s.RUM.MaxRoutes > 10000 {
+		errs = append(errs, errors.New("server.rum.max_routes: must be between 1 and 10000"))
+	}
 	if s.Auth.SessionTTL.Std() < 5*time.Minute {
 		errs = append(errs, errors.New("server.auth.session_ttl: must be at least 5m"))
 	}

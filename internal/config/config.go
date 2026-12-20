@@ -50,6 +50,22 @@ type ServerConfig struct {
 	Prometheus PrometheusConfig `yaml:"prometheus"`
 	Limits     LimitsConfig     `yaml:"limits"`
 	Sampling   ServerSampling   `yaml:"sampling"`
+	RUM        RUMConfig        `yaml:"rum"`
+}
+
+// RUMConfig controls browser monitoring ingest (POST /v1/rum, docs/browser.md).
+type RUMConfig struct {
+	// Enabled accepts browser data and serves the RUM script.
+	Enabled bool `yaml:"enabled"`
+	// MaxBodyBytes bounds one beacon.
+	MaxBodyBytes ByteSize `yaml:"max_body_bytes"`
+	// TokenRequestsPerMinute limits beacons per browser token (the site's
+	// total traffic); IPRequestsPerMinute limits them per client address.
+	TokenRequestsPerMinute int `yaml:"token_requests_per_minute"`
+	IPRequestsPerMinute    int `yaml:"ip_requests_per_minute"`
+	// MaxRoutes caps distinct page routes per token; further routes are
+	// recorded as "/(other)".
+	MaxRoutes int `yaml:"max_routes"`
 }
 
 // AlertsConfig controls custom alert rules, uptime checks and notifications.
@@ -348,6 +364,10 @@ func Default() Config {
 			},
 			Limits:   defaultLimits(),
 			Sampling: defaultServerSampling(),
+			RUM: RUMConfig{
+				Enabled: true, MaxBodyBytes: 64 << 10,
+				TokenRequestsPerMinute: 6000, IPRequestsPerMinute: 120, MaxRoutes: 200,
+			},
 		},
 		Agent: AgentConfig{
 			Server:       AgentServer{Endpoint: "localhost:4317"},

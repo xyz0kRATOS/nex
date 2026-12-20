@@ -62,6 +62,8 @@ type API struct {
 	Asker      Asker
 	// AIRequestsPerHour limits questions and summary regenerations per user.
 	AIRequestsPerHour int
+	// Browser describes browser monitoring setup (docs/browser.md).
+	Browser BrowserInfo
 
 	limiter    *limiter
 	aiLimiter  *limiter
@@ -102,6 +104,7 @@ func (a *API) Register(mux *http.ServeMux) {
 	a.registerWorkflow(mux)
 	a.registerAlerts(mux)
 	a.registerLimits(mux)
+	a.registerBrowser(mux)
 }
 
 // ------------------------------------------------------------------- auth ---

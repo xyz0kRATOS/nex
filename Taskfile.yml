@@ -19,8 +19,8 @@ tasks:
   web:
     desc: Build the dashboard into internal/webui/dist (needs Node 22)
     dir: web
-    sources: [src/**/*, index.html, package.json, package-lock.json, vite.config.ts]
-    generates: [../internal/webui/dist/index.html]
+    sources: [src/**/*, rum/**/*, index.html, package.json, package-lock.json, vite.config.ts, vite.rum.config.ts]
+    generates: [../internal/webui/dist/index.html, ../internal/webui/dist/rum/nex-rum.js]
     cmds:
       - npm ci --no-audit --no-fund
       - npm run build

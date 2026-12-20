@@ -114,6 +114,7 @@ server:
     # Per ingest token, per second; 0 = unlimited. Override per token with
     # `nexctl token update ID --rate logs=500,spans=1000`. Over the limit,
     # clients get RESOURCE_EXHAUSTED / 429 + Retry-After (the agent spools).
+    # Browser tokens are limited by server.rum instead.
     logs_per_second: 0
     spans_per_second: 0
     points_per_second: 0 # metric data points (histograms included)
@@ -134,6 +135,15 @@ server:
     enabled: false
     probability: 0.1 # share of traces stored, by trace-id hash
     keep_errors: true # also store error spans of unsampled traces
+  rum:
+    # Browser monitoring: serve /rum/nex-rum.js and accept beacons on
+    # POST /v1/rum from pages using a browser token
+    # (`nexctl token create --kind browser`). See docs/browser.md.
+    enabled: true
+    max_body_bytes: 64KiB # one beacon
+    token_requests_per_minute: 6000 # beacons per browser token (whole site)
+    ip_requests_per_minute: 120 # beacons per visitor address (/64 for IPv6)
+    max_routes: 200 # distinct page routes per token; more become "/(other)"
 
 agent:
   server:

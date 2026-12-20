@@ -13,6 +13,9 @@ Every read endpoint accepts either:
 `POST /events` accepts an **ingest token** (`nexi_…`) or an admin session, so
 CI can post deploy markers with the same token its agents use.
 
+**Browser tokens** (`nexb_…`) are public and work only for
+[browser beacons](#browser-beacons); every endpoint here refuses them.
+
 Creating, changing and deleting saved searches, dashboards, SLOs and log
 metrics needs a **signed-in session** (tokens can't write) and
 `Content-Type: application/json` on every write, `DELETE` included (send
@@ -186,6 +189,14 @@ service:checkout level:>=warn "payment declined" -timeout trace_id:4bf92f3577b34
 | `GET /traces` | `from, to, service, root_service, name (glob), min_duration (e.g. 500ms), errors=true, sort=duration, limit` | Trace summaries, newest first (or slowest first with `sort=duration`). `service` matches traces that touch it anywhere. |
 | `GET /traces/{trace_id}` | | All spans (ordered by start), every log carrying the trace id, and `analysis`: `critical_path` segments, per-span `critical_ms` and `self_ms`, `error_origins`, `roots` and the `slowest` (most self time) span. |
 
+### Browser monitoring
+
+| Method and path | Params | Returns |
+|---|---|---|
+| `GET /browser` | `from, to, service` (a browser service; default the first) | `overview`: `services` (every service that received browser data), `loads` (page loads over time, RED points), `totals` and `pages` (per route: `loads`, `errors`, `error_rate`, `p50_ms`/`p75_ms`/`p95_ms`, slowest p75 first), `vitals` (p75 and sample `count` of `lcp`, `inp`, `cls`, `fcp`, `ttfb`; route `""` is all pages, then busiest routes), `browsers`/`os`/`devices` (`name`, `count`) and `slowest` page views (`trace_id`, `route`, `duration_ms`, `browser`, `linked` when backend spans joined the trace). Also `errors` (top 10 JavaScript error signatures), `js_errors` (count) and `setup` (`enabled`, content-hashed `script_path`, beacon `endpoint`). |
+
+See [Browser monitoring](browser.md) for how the data is recorded.
+
 ### Metrics
 
 | Method and path | Params | Returns |
@@ -276,3 +287,44 @@ Not under `/api/v1`, but on the same server:
 Both require `authorization: Bearer nexi_…`. Under load the server answers
 `RESOURCE_EXHAUSTED` / HTTP 429 with `Retry-After`; OTel SDKs and nex-agent
 back off and retry.
+
+## Browser beacons
+
+`POST /v1/rum` receives data from the [browser script](browser.md). It is
+meant for browsers, so instead of an `Authorization` header (which
+`navigator.sendBeacon` can't send) it takes a **browser token** in the body
+(`"key"`) or the `key` query parameter. Only browser tokens (`nexb_…`) are
+accepted, and browser tokens are refused everywhere else.
+
+The body is JSON (any content type; the script uses `text/plain` so no CORS
+preflight is needed), at most `server.rum.max_body_bytes` (64 KiB):
+
+```json
+{
+  "key": "nexb_…",
+  "sent_at": 1766221200000,
+  "session": "0123456789abcdef",
+  "events": [
+    {"t": "page", "ts": 1766221195000, "trace": "<32 hex>", "span": "<16 hex>", "route": "/products/:id",
+     "nav": "navigate", "dur": 1834, "ttfb": 210, "dcl": 900, "load": 1834, "errors": 0},
+    {"t": "fetch", "ts": 1766221196000, "trace": "<32 hex>", "span": "<16 hex>", "parent": "<page span>",
+     "route": "/products/:id", "method": "GET", "url": "/api/items/:id", "status": 200, "dur": 85},
+    {"t": "error", "ts": 1766221197000, "trace": "<32 hex>", "span": "<page span>", "route": "/products/:id",
+     "kind": "TypeError", "msg": "x is undefined", "stack": "…", "file": "https://shop.example.com/app.js",
+     "line": 10, "col": 4},
+    {"t": "vitals", "ts": 1766221200000, "route": "/products/:id", "lcp": 2100, "inp": 120, "cls": 0.02, "fcp": 700}
+  ]
+}
+```
+
+Times are unix milliseconds on the client's clock; the server shifts them by
+`now - sent_at`. At most 100 events per beacon; invalid events are dropped
+and counted. Answers: `202 {"accepted": n, "dropped": n}`, `400` (not JSON
+or wrong types), `401` (no valid browser token), `403` (`Origin` not allowed
+for the token), `413` (too large), `429` (rate limit or server busy, with
+`Retry-After`). Successful responses carry `Access-Control-Allow-Origin` for
+the request's origin; `OPTIONS` answers CORS preflights.
+
+The script itself is served at `GET /rum/nex-rum.js` (cached 1 hour) and
+`GET /rum/nex-rum.<hash>.js` (immutable), with
+`Access-Control-Allow-Origin: *` and `Cross-Origin-Resource-Policy: cross-origin`.

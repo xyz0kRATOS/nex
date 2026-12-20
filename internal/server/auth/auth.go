@@ -4,6 +4,7 @@
 // SHA-256 is stored. Kinds:
 //   - ingest: agents and SDKs sending telemetry (OTLP, deploy events)
 //   - read:   scripts and tools reading the query API
+//   - browser: the RUM script on a website (public; /v1/rum only, see browser.go)
 //
 // Users are local accounts (bcrypt) with admin or viewer roles; the
 // dashboard uses session cookies.
@@ -15,6 +16,7 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math/big"
@@ -29,6 +31,9 @@ import (
 const (
 	KindIngest = "ingest"
 	KindRead   = "read"
+	// KindBrowser tokens appear in web page source, so they can only send
+	// browser monitoring data to /v1/rum.
+	KindBrowser = "browser"
 )
 
 // Roles.
@@ -54,11 +59,16 @@ type Auth struct {
 	used     map[int64]int64 // token id -> last used, flushed periodically
 }
 
+// cached is one verified token row: everything any kind of check needs, so
+// kind, rates and browser settings always come from the same lookup and
+// are dropped together (on revoke, rate change or expiry).
 type cached struct {
 	id      int64
 	kind    string
 	name    string
 	rates   TokenRates
+	service string   // browser tokens: service their data is recorded as
+	origins []string // browser tokens: allowed page origins (empty = any)
 	expires time.Time
 }
 
@@ -83,8 +93,11 @@ func randomString(n int) (string, error) {
 }
 
 func tokenPrefix(kind string) string {
-	if kind == KindIngest {
+	switch kind {
+	case KindIngest:
 		return "nexi_"
+	case KindBrowser:
+		return "nexb_"
 	}
 	return "nexr_"
 }
@@ -99,11 +112,16 @@ type Token struct {
 	LastUsedAt time.Time  `json:"last_used_at"`
 	Revoked    bool       `json:"revoked"`
 	Rates      TokenRates `json:"rates"`
+	// Browser tokens only: the service their data is recorded as and the
+	// page origins allowed to use them (empty = any).
+	Service string   `json:"service,omitempty"`
+	Origins []string `json:"origins,omitempty"`
 }
 
 // TokenRates are an ingest token's per-second limits (records per signal,
 // uncompressed bytes). 0 uses the server.limits default; negative means
-// unlimited.
+// unlimited. Browser tokens don't use them: /v1/rum has its own per-token
+// and per-IP limits (server.rum).
 type TokenRates struct {
 	Logs   int64 `json:"logs"`
 	Spans  int64 `json:"spans"`
@@ -121,8 +139,8 @@ type TokenInfo struct {
 
 // CreateToken stores a new token and returns its secret (shown once).
 func (a *Auth) CreateToken(ctx context.Context, name, kind string) (string, Token, error) {
-	if kind != KindIngest && kind != KindRead {
-		return "", Token{}, fmt.Errorf("token kind must be %q or %q", KindIngest, KindRead)
+	if kind != KindIngest && kind != KindRead && kind != KindBrowser {
+		return "", Token{}, fmt.Errorf("token kind must be %q, %q or %q", KindIngest, KindRead, KindBrowser)
 	}
 	if strings.TrimSpace(name) == "" {
 		return "", Token{}, errors.New("token name required")
@@ -147,7 +165,7 @@ func (a *Auth) CreateToken(ctx context.Context, name, kind string) (string, Toke
 // ListTokens returns all tokens, newest first.
 func (a *Auth) ListTokens(ctx context.Context) ([]Token, error) {
 	rows, err := a.db.QueryContext(ctx, `SELECT id, name, kind, prefix, created_at, last_used_at, revoked_at,
-		rate_logs, rate_spans, rate_points, rate_bytes FROM api_tokens ORDER BY id DESC`)
+		rate_logs, rate_spans, rate_points, rate_bytes, allowed_origins, browser_service FROM api_tokens ORDER BY id DESC`)
 	if err != nil {
 		return nil, err
 	}
@@ -156,9 +174,15 @@ func (a *Auth) ListTokens(ctx context.Context) ([]Token, error) {
 	for rows.Next() {
 		var t Token
 		var created, used, revoked int64
+		var origins string
 		if err := rows.Scan(&t.ID, &t.Name, &t.Kind, &t.Prefix, &created, &used, &revoked,
-			&t.Rates.Logs, &t.Rates.Spans, &t.Rates.Points, &t.Rates.Bytes); err != nil {
+			&t.Rates.Logs, &t.Rates.Spans, &t.Rates.Points, &t.Rates.Bytes, &origins, &t.Service); err != nil {
 			return nil, err
+		}
+		if origins != "" {
+			if err := json.Unmarshal([]byte(origins), &t.Origins); err != nil {
+				return nil, fmt.Errorf("token %d allowed_origins: %w", t.ID, err)
+			}
 		}
 		t.CreatedAt = time.Unix(0, created)
 		if used > 0 {
@@ -204,17 +228,28 @@ func (a *Auth) SetTokenRates(ctx context.Context, idOrPrefix string, r TokenRate
 	return nil
 }
 
-// VerifyToken checks secret and returns the token id. wantKind "" accepts any kind.
+// VerifyToken checks secret and returns the token id and kind. See Verify
+// for how wantKind is matched.
 func (a *Auth) VerifyToken(ctx context.Context, secret, wantKind string) (int64, string, error) {
 	t, err := a.Verify(ctx, secret, wantKind)
 	return t.ID, t.Kind, err
 }
 
-// Verify checks secret and returns the token. wantKind "" accepts any kind.
+// Verify checks secret and returns the token. wantKind "" accepts ingest
+// and read tokens; browser tokens are public (they sit in page source) and
+// only verify when KindBrowser is asked for explicitly (VerifyBrowserToken).
 func (a *Auth) Verify(ctx context.Context, secret, wantKind string) (TokenInfo, error) {
+	c, err := a.verify(ctx, secret, wantKind)
+	if err != nil {
+		return TokenInfo{}, err
+	}
+	return TokenInfo{ID: c.id, Kind: c.kind, Name: c.name, Rates: c.rates}, nil
+}
+
+func (a *Auth) verify(ctx context.Context, secret, wantKind string) (cached, error) {
 	secret = strings.TrimSpace(secret)
-	if !strings.HasPrefix(secret, "nexi_") && !strings.HasPrefix(secret, "nexr_") {
-		return TokenInfo{}, ErrInvalid
+	if !strings.HasPrefix(secret, "nexi_") && !strings.HasPrefix(secret, "nexr_") && !strings.HasPrefix(secret, "nexb_") {
+		return cached{}, ErrInvalid
 	}
 	h := sha256.Sum256([]byte(secret))
 	now := time.Now()
@@ -222,28 +257,40 @@ func (a *Auth) Verify(ctx context.Context, secret, wantKind string) (TokenInfo, 
 	c, ok := a.cache[h]
 	a.mu.Unlock()
 	if !ok || now.After(c.expires) {
+		c = cached{}
 		var stored []byte
-		err := a.db.QueryRowContext(ctx, `SELECT id, kind, name, rate_logs, rate_spans, rate_points, rate_bytes, token_hash
+		var origins string
+		err := a.db.QueryRowContext(ctx, `SELECT id, kind, name, rate_logs, rate_spans, rate_points, rate_bytes,
+			allowed_origins, browser_service, token_hash
 			FROM api_tokens WHERE token_hash = ? AND revoked_at = 0`, h[:]).
-			Scan(&c.id, &c.kind, &c.name, &c.rates.Logs, &c.rates.Spans, &c.rates.Points, &c.rates.Bytes, &stored)
+			Scan(&c.id, &c.kind, &c.name, &c.rates.Logs, &c.rates.Spans, &c.rates.Points, &c.rates.Bytes,
+				&origins, &c.service, &stored)
 		if errors.Is(err, sql.ErrNoRows) || (err == nil && subtle.ConstantTimeCompare(stored, h[:]) != 1) {
-			return TokenInfo{}, ErrInvalid
+			return cached{}, ErrInvalid
 		}
 		if err != nil {
-			return TokenInfo{}, err
+			return cached{}, err
+		}
+		if origins != "" {
+			if err := json.Unmarshal([]byte(origins), &c.origins); err != nil {
+				return cached{}, fmt.Errorf("token %d allowed_origins: %w", c.id, err)
+			}
 		}
 		c.expires = now.Add(a.CacheTTL)
 		a.mu.Lock()
 		a.cache[h] = c
 		a.mu.Unlock()
 	}
-	if wantKind != "" && c.kind != wantKind {
-		return TokenInfo{}, ErrInvalid
+	switch {
+	case wantKind == "" && c.kind == KindBrowser:
+		return cached{}, ErrInvalid
+	case wantKind != "" && c.kind != wantKind:
+		return cached{}, ErrInvalid
 	}
 	a.mu.Lock()
 	a.used[c.id] = now.UnixNano()
 	a.mu.Unlock()
-	return TokenInfo{ID: c.id, Kind: c.kind, Name: c.name, Rates: c.rates}, nil
+	return c, nil
 }
 
 // FlushUsage persists last-used timestamps.

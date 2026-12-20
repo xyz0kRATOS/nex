@@ -349,11 +349,15 @@ func TestListWatchPaginationAndOnlyNew(t *testing.T) {
 	got := make(chan int, 1)
 	lw := &ListWatch[Pod, *Pod]{Client: c, Path: "/api/v1/pods", OnReplace: func(items []*Pod) { got <- len(items) }}
 	ctx, cancel := context.WithCancel(context.Background())
-	go lw.Run(ctx)
+	done := make(chan struct{})
+	go func() { lw.Run(ctx); close(done) }()
 	if n := <-got; n != 2 {
 		t.Fatalf("paged list delivered %d items", n)
 	}
+	// Stop it before the next check, or its watch request may be recorded
+	// after lw2's list.
 	cancel()
+	<-done
 
 	// OnlyNew: one small list for the resourceVersion, no items delivered.
 	called := false

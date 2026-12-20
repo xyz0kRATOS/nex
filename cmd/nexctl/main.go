@@ -34,7 +34,12 @@ Usage:
 
 Commands:
   token create --kind ingest|read --name NAME [--rate RATES]
-                                                create a token (the secret is shown once)
+                                                create a token (the secret is shown once);
+                                                --rate applies to ingest tokens only
+  token create --kind browser --name NAME [--service SVC] [--origin URL]...
+                                                create a browser monitoring (RUM) token: its data
+                                                is recorded as SVC (default NAME), and only pages
+                                                on the given origins may use it (default any)
   token update ID|PREFIX --rate RATES           change an ingest token's rate limits
   token list                                    list tokens
   token revoke ID|PREFIX                        revoke a token
@@ -102,7 +107,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 
 	sub := flag.NewFlagSet(rest[0]+" "+rest[1], flag.ContinueOnError)
 	sub.SetOutput(stderr)
-	kind := sub.String("kind", "", "token kind: ingest or read")
+	kind := sub.String("kind", "", "token kind: ingest, read or browser")
+	service := sub.String("service", "", "browser token: service name for its data (default: the token name)")
+	var origins originList
+	sub.Var(&origins, "origin", "browser token: allowed page origin, e.g. https://shop.example.com (repeatable)")
 	name := sub.String("name", "", "token name")
 	email := sub.String("email", "", "user email")
 	role := sub.String("role", auth.RoleViewer, "user role: admin or viewer")
@@ -126,16 +134,30 @@ func run(args []string, stdout, stderr io.Writer) int {
 	}
 	switch rest[0] + " " + rest[1] {
 	case "token create":
+		isBrowser := *kind == auth.KindBrowser
+		if !isBrowser && (*service != "" || len(origins) > 0) {
+			return fail(errors.New("--service and --origin only apply to --kind browser"))
+		}
 		var rates auth.TokenRates
 		if *rate != "" {
 			if *kind != auth.KindIngest {
-				return fail(errors.New("--rate applies to ingest tokens only"))
+				return fail(errors.New("--rate applies to ingest tokens only (browser tokens are limited by server.rum)"))
 			}
 			if rates, err = parseRates(*rate, rates); err != nil {
 				return fail(err)
 			}
 		}
-		secret, t, err := a.CreateToken(ctx, *name, *kind)
+		var secret string
+		var t auth.Token
+		if isBrowser {
+			svc := *service
+			if svc == "" {
+				svc = *name
+			}
+			secret, t, err = a.CreateBrowserToken(ctx, *name, svc, origins)
+		} else {
+			secret, t, err = a.CreateToken(ctx, *name, *kind)
+		}
 		if err != nil {
 			return fail(err)
 		}
@@ -144,11 +166,20 @@ func run(args []string, stdout, stderr io.Writer) int {
 				return fail(err)
 			}
 		}
-		fmt.Fprintf(stderr, "created %s token %q (id %d). Store the secret now; it is not shown again:\n", t.Kind, t.Name, t.ID)
+		if t.Kind == auth.KindBrowser {
+			fmt.Fprintf(stderr, "created browser token %q (id %d). It is public by design (it goes in your page source)\n"+
+				"and can only send browser monitoring data. Add it to your site with:\n"+
+				"  <script src=\"https://NEX_HOST/rum/nex-rum.js\" data-key=\"%s\" async></script>\n", t.Name, t.ID, secret)
+		} else {
+			fmt.Fprintf(stderr, "created %s token %q (id %d). Store the secret now; it is not shown again:\n", t.Kind, t.Name, t.ID)
+		}
 		fmt.Fprintln(stdout, secret)
 	case "token update":
 		if len(pos) != 1 || *rate == "" {
 			return fail(errors.New("usage: nexctl token update ID|PREFIX --rate RATES"))
+		}
+		if *service != "" || len(origins) > 0 || *kind != "" {
+			return fail(errors.New("token update only changes --rate; a browser token's service and origins are fixed (create a new token)"))
 		}
 		toks, err := a.ListTokens(ctx)
 		if err != nil {
@@ -165,7 +196,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 			return fail(auth.ErrNotFound)
 		}
 		if cur.Kind != auth.KindIngest {
-			return fail(errors.New("--rate applies to ingest tokens only"))
+			return fail(errors.New("--rate applies to ingest tokens only (browser tokens are limited by server.rum)"))
 		}
 		rates, err := parseRates(*rate, cur.Rates)
 		if err != nil {
@@ -181,7 +212,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 			return fail(err)
 		}
 		tw := tabwriter.NewWriter(stdout, 2, 4, 2, ' ', 0)
-		fmt.Fprintln(tw, "ID\tNAME\tKIND\tPREFIX\tCREATED\tLAST USED\tSTATUS\tRATES")
+		fmt.Fprintln(tw, "ID\tNAME\tKIND\tPREFIX\tCREATED\tLAST USED\tSTATUS\tRATES\tBROWSER")
 		for _, t := range toks {
 			used, status := "never", "active"
 			if !t.LastUsedAt.IsZero() {
@@ -190,11 +221,18 @@ func run(args []string, stdout, stderr io.Writer) int {
 			if t.Revoked {
 				status = "revoked"
 			}
-			rates := "-"
-			if t.Kind == auth.KindIngest {
+			rates, browser := "-", "-"
+			switch t.Kind {
+			case auth.KindIngest:
 				rates = formatRates(t.Rates)
+			case auth.KindBrowser:
+				origins := "any"
+				if len(t.Origins) > 0 {
+					origins = strings.Join(t.Origins, ",")
+				}
+				browser = "service=" + t.Service + " origins=" + origins
 			}
-			fmt.Fprintf(tw, "%d\t%s\t%s\t%s…\t%s\t%s\t%s\t%s\n", t.ID, t.Name, t.Kind, t.Prefix, t.CreatedAt.Format(time.DateTime), used, status, rates)
+			fmt.Fprintf(tw, "%d\t%s\t%s\t%s…\t%s\t%s\t%s\t%s\t%s\n", t.ID, t.Name, t.Kind, t.Prefix, t.CreatedAt.Format(time.DateTime), used, status, rates, browser)
 		}
 		_ = tw.Flush()
 	case "token revoke":
@@ -296,4 +334,18 @@ func formatRates(r auth.TokenRates) string {
 		}
 	}
 	return fmt.Sprintf("logs=%s,spans=%s,points=%s,bytes=%s", f(r.Logs, false), f(r.Spans, false), f(r.Points, false), f(r.Bytes, true))
+}
+
+// originList collects repeated --origin flags (comma-separated values too).
+type originList []string
+
+func (o *originList) String() string { return strings.Join(*o, ",") }
+
+func (o *originList) Set(v string) error {
+	for p := range strings.SplitSeq(v, ",") {
+		if p = strings.TrimSpace(p); p != "" {
+			*o = append(*o, p)
+		}
+	}
+	return nil
 }

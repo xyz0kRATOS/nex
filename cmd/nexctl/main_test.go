@@ -50,3 +50,46 @@ func TestTokenAndUserCommands(t *testing.T) {
 		t.Fatal("missing data dir accepted")
 	}
 }
+
+func TestBrowserToken(t *testing.T) {
+	dir := t.TempDir()
+	code, secret, errs := ctl(t, "--data-dir", dir, "token", "create", "--kind", "browser", "--name", "shop",
+		"--service", "shop-web", "--origin", "https://shop.example.com", "--origin", "https://www.example.com,https://*.example.org")
+	if code != 0 || !strings.HasPrefix(secret, "nexb_") || !strings.Contains(errs, `data-key="`+strings.TrimSpace(secret)+`"`) {
+		t.Fatalf("browser token create: %d %q %q", code, secret, errs)
+	}
+	if _, list, _ := ctl(t, "--data-dir", dir, "token", "list"); !strings.Contains(list, "browser") ||
+		!strings.Contains(list, "service=shop-web origins=https://shop.example.com,https://www.example.com,https://*.example.org") {
+		t.Fatalf("token list:\n%s", list)
+	}
+	// The service defaults to the name.
+	if code, _, errs := ctl(t, "--data-dir", dir, "token", "create", "--kind", "browser", "--name", "blog"); code != 0 {
+		t.Fatalf("default service: %d %s", code, errs)
+	}
+	for _, args := range [][]string{
+		{"--kind", "browser", "--name", "x", "--origin", "shop.example.com"},
+		{"--kind", "browser", "--name", "bad name"},
+		{"--kind", "ingest", "--name", "x", "--origin", "https://shop.example.com"},
+		{"--kind", "read", "--name", "x", "--service", "svc"},
+		{"--name", "x", "--origin", "https://shop.example.com"},   // --origin without --kind browser
+		{"--kind", "browser", "--name", "x", "--rate", "logs=10"}, // quotas are for ingest tokens
+		{"--kind", "ingest", "--name", "x", "--service", "svc", "--rate", "logs=10"},
+	} {
+		if code, _, _ := ctl(t, append([]string{"--data-dir", dir, "token", "create"}, args...)...); code != 1 {
+			t.Errorf("%v accepted", args)
+		}
+	}
+	// Rates can't be set on a browser token, and update can't change origins.
+	for _, args := range [][]string{
+		{"token", "update", "1", "--rate", "logs=10"},
+		{"token", "update", "1", "--rate", "logs=10", "--origin", "https://a.example.com"},
+	} {
+		if code, _, _ := ctl(t, append([]string{"--data-dir", dir}, args...)...); code != 1 {
+			t.Errorf("%v accepted", args)
+		}
+	}
+	// Only the two browser tokens exist: the rejected commands created nothing.
+	if _, list, _ := ctl(t, "--data-dir", dir, "token", "list"); strings.Count(list, "\n") != 3 {
+		t.Errorf("rejected commands created tokens:\n%s", list)
+	}
+}

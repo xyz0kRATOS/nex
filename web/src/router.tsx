@@ -30,6 +30,7 @@ import { LogMetricsPage } from "./pages/LogMetrics";
 import { AskPage } from "./pages/Ask";
 import { AlertsPage } from "./pages/Alerts";
 import { UptimePage } from "./pages/Uptime";
+import { BrowserPage } from "./pages/Browser";
 
 // Search params are kept loose (Record<string, unknown>); pages parse what they use.
 const looseSearch = (s: Record<string, unknown>) => s;
@@ -77,6 +78,7 @@ const routeTree = rootRoute.addChildren([
     page("/services/$name", ServiceDetailPage),
     page("/logs", LogsPage),
     page("/errors", ErrorsPage),
+    page("/browser", BrowserPage),
     page("/traces", TracesPage),
     page("/traces/$id", TracePage),
     page("/metrics", MetricsPage),

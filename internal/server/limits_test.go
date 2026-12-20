@@ -206,3 +206,29 @@ func TestStatusShowsLimits(t *testing.T) {
 		t.Errorf("cardinality = %+v", card)
 	}
 }
+
+// Browser (RUM) tokens are public, so OTLP over gRPC and HTTP must refuse
+// them before decoding anything.
+func TestIngestRejectsBrowserToken(t *testing.T) {
+	h := startQuotaHarness(t)
+	bt, _, err := h.au.CreateBrowserToken(context.Background(), "shop", "shop-web", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := h.postLogs(t, bt, logsBody(t, 1)); r.StatusCode != http.StatusUnauthorized {
+		t.Errorf("browser token on OTLP/HTTP: %d", r.StatusCode)
+	}
+	conn, err := grpc.NewClient(h.grpc, grpc.WithTransportCredentials(insecure.NewCredentials()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	ctx := metadata.AppendToOutgoingContext(context.Background(), "authorization", "Bearer "+bt)
+	var req collogspb.ExportLogsServiceRequest
+	if err := proto.Unmarshal(logsBody(t, 1), &req); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := collogspb.NewLogsServiceClient(conn).Export(ctx, &req); status.Code(err) != codes.Unauthenticated {
+		t.Errorf("browser token on OTLP/gRPC: %v", err)
+	}
+}

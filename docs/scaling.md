@@ -16,7 +16,11 @@ sampling is off.
 
 ## Ingest quotas
 
-Each ingest token has a token bucket per dimension:
+Each ingest token has a token bucket per dimension. Quotas apply to ingest
+tokens only: read tokens can't send data, and browser (RUM) tokens are
+limited per token and per visitor address by `server.rum` instead (see
+[Browser monitoring](browser.md#server-settings)).
+
 
 | Setting | Default | Counts |
 |---|---|---|
