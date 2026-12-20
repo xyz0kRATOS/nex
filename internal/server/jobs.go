@@ -2,12 +2,17 @@ package server
 
 import (
 	"context"
+	"errors"
 	"log/slog"
+	"os"
+	"path/filepath"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/xyz0kRATOS/nex/internal/config"
 	"github.com/xyz0kRATOS/nex/internal/server/auth"
+	"github.com/xyz0kRATOS/nex/internal/server/backup"
 	"github.com/xyz0kRATOS/nex/internal/server/ingest"
 	"github.com/xyz0kRATOS/nex/internal/server/store"
 	"github.com/xyz0kRATOS/nex/internal/sketch"
@@ -235,4 +240,129 @@ func (j *jobs) rollupHour(ctx context.Context, h time.Time) error {
 		out.Errors = append(out.Errors, store.ErrorCell{TS: from, Service: k.svc, FP: k.fp, Sev: a.sev, Count: a.count})
 	}
 	return j.s.PutRollups(ctx, store.Res1h, out)
+}
+
+// ------------------------------------------------------------- backups ---
+
+// backupStartDelay is how long after startup the first scheduled backup
+// runs when none is due earlier (tests shorten it).
+var backupStartDelay = time.Minute
+
+// backupJob writes scheduled backups (server.backup, docs/backup.md). It
+// runs on its own goroutine so a long backup never delays flushes.
+type backupJob struct {
+	cfg    config.BackupConfig
+	dir    string
+	runner *backup.Runner
+	log    *slog.Logger
+
+	mu sync.Mutex
+	st backupStatus
+}
+
+type backupStatus struct {
+	Enabled        bool       `json:"enabled"`
+	Dir            string     `json:"dir,omitempty"`
+	Interval       string     `json:"interval,omitempty"`
+	Keep           int        `json:"keep,omitempty"`
+	MetaOnly       bool       `json:"meta_only"`
+	Running        bool       `json:"running"`
+	NextAt         *time.Time `json:"next_at,omitempty"`
+	LastStartedAt  *time.Time `json:"last_started_at,omitempty"`
+	LastSuccessAt  *time.Time `json:"last_success_at,omitempty"`
+	LastFile       string     `json:"last_file,omitempty"`
+	LastBytes      int64      `json:"last_bytes,omitempty"`
+	LastDurationMS int64      `json:"last_duration_ms,omitempty"`
+	LastError      string     `json:"last_error,omitempty"`
+	Kept           int        `json:"kept"`
+}
+
+func newBackupJob(cfg config.ServerConfig, runner *backup.Runner, log *slog.Logger) *backupJob {
+	b := &backupJob{cfg: cfg.Backup, dir: cfg.BackupDir(), runner: runner, log: log}
+	b.st = backupStatus{Enabled: cfg.Backup.Enabled && runner != nil}
+	if b.st.Enabled {
+		b.st.Dir, b.st.Interval, b.st.Keep, b.st.MetaOnly = b.dir, cfg.Backup.Interval.String(), cfg.Backup.Keep, cfg.Backup.MetaOnly
+		names, _ := backup.List(b.dir)
+		b.st.Kept = len(names)
+	}
+	return b
+}
+
+func (b *backupJob) status() backupStatus {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.st
+}
+
+// firstRun is when the first scheduled backup is due: an interval after the
+// newest existing one, but not before backupStartDelay.
+func (b *backupJob) firstRun(now time.Time) time.Time {
+	next := now.Add(backupStartDelay)
+	if names, _ := backup.List(b.dir); len(names) > 0 {
+		if t, ok := backup.FileTime(names[len(names)-1]); ok && t.Add(b.cfg.Interval.Std()).After(next) {
+			next = t.Add(b.cfg.Interval.Std())
+		}
+	}
+	return next
+}
+
+func (b *backupJob) run(ctx context.Context) {
+	next := b.firstRun(time.Now())
+	for {
+		b.mu.Lock()
+		b.st.NextAt = &next
+		b.mu.Unlock()
+		t := time.NewTimer(time.Until(next))
+		select {
+		case <-ctx.Done():
+			t.Stop()
+			return
+		case <-t.C:
+		}
+		next = time.Now().Add(b.cfg.Interval.Std())
+		if err := b.once(ctx); errors.Is(err, backup.ErrBusy) {
+			next = time.Now().Add(time.Minute) // an API download is running
+		}
+	}
+}
+
+// once writes one scheduled backup and rotates old ones.
+func (b *backupJob) once(ctx context.Context) error {
+	start := time.Now()
+	b.mu.Lock()
+	b.st.Running, b.st.LastStartedAt = true, &start
+	b.mu.Unlock()
+
+	name := backup.FileName(start, b.cfg.MetaOnly)
+	err := os.MkdirAll(b.dir, 0o750)
+	var m *backup.Manifest
+	var size int64
+	if err == nil {
+		m, size, err = b.runner.WriteFile(ctx, filepath.Join(b.dir, name), backup.Options{MetaOnly: b.cfg.MetaOnly})
+	}
+	var removed []string
+	if err == nil {
+		var rerr error
+		if removed, rerr = backup.Rotate(b.dir, b.cfg.Keep); rerr != nil {
+			b.log.Warn("backup rotation", "err", rerr)
+		}
+	}
+	kept, _ := backup.List(b.dir)
+
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.st.Running, b.st.Kept = false, len(kept)
+	if err != nil {
+		if ctx.Err() == nil {
+			b.st.LastError = err.Error()
+			b.log.Error("scheduled backup failed", "err", err)
+		}
+		return err
+	}
+	end := time.Now()
+	b.st.LastSuccessAt, b.st.LastFile, b.st.LastBytes, b.st.LastError = &end, name, size, ""
+	b.st.LastDurationMS = end.Sub(start).Milliseconds()
+	b.log.Info("scheduled backup written", "file", name, "files", len(m.Files), "data_bytes", m.Bytes(),
+		"bytes", size, "duration", end.Sub(start).Round(time.Millisecond).String(), "rotated", len(removed))
+	return nil
 }

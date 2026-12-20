@@ -5,6 +5,7 @@
 //   - ingest: agents and SDKs sending telemetry (OTLP, deploy events)
 //   - read:   scripts and tools reading the query API
 //   - browser: the RUM script on a website (public; /v1/rum only, see browser.go)
+//   - backup: automation downloading backups (POST /api/v1/admin/backup only)
 //
 // Users are local accounts (bcrypt) with admin or viewer roles; the
 // dashboard uses session cookies.
@@ -34,6 +35,10 @@ const (
 	// KindBrowser tokens appear in web page source, so they can only send
 	// browser monitoring data to /v1/rum.
 	KindBrowser = "browser"
+	// KindBackup tokens can only download backups (docs/backup.md). A
+	// backup holds everything, password and token hashes included, so treat
+	// one like an admin credential.
+	KindBackup = "backup"
 )
 
 // Roles.
@@ -98,6 +103,8 @@ func tokenPrefix(kind string) string {
 		return "nexi_"
 	case KindBrowser:
 		return "nexb_"
+	case KindBackup:
+		return "nexk_"
 	}
 	return "nexr_"
 }
@@ -139,8 +146,8 @@ type TokenInfo struct {
 
 // CreateToken stores a new token and returns its secret (shown once).
 func (a *Auth) CreateToken(ctx context.Context, name, kind string) (string, Token, error) {
-	if kind != KindIngest && kind != KindRead && kind != KindBrowser {
-		return "", Token{}, fmt.Errorf("token kind must be %q, %q or %q", KindIngest, KindRead, KindBrowser)
+	if kind != KindIngest && kind != KindRead && kind != KindBrowser && kind != KindBackup {
+		return "", Token{}, fmt.Errorf("token kind must be %q, %q, %q or %q", KindIngest, KindRead, KindBrowser, KindBackup)
 	}
 	if strings.TrimSpace(name) == "" {
 		return "", Token{}, errors.New("token name required")
@@ -237,7 +244,8 @@ func (a *Auth) VerifyToken(ctx context.Context, secret, wantKind string) (int64,
 
 // Verify checks secret and returns the token. wantKind "" accepts ingest
 // and read tokens; browser tokens are public (they sit in page source) and
-// only verify when KindBrowser is asked for explicitly (VerifyBrowserToken).
+// only verify when KindBrowser is asked for explicitly (VerifyBrowserToken),
+// and backup tokens only when KindBackup is.
 func (a *Auth) Verify(ctx context.Context, secret, wantKind string) (TokenInfo, error) {
 	c, err := a.verify(ctx, secret, wantKind)
 	if err != nil {
@@ -248,7 +256,7 @@ func (a *Auth) Verify(ctx context.Context, secret, wantKind string) (TokenInfo, 
 
 func (a *Auth) verify(ctx context.Context, secret, wantKind string) (cached, error) {
 	secret = strings.TrimSpace(secret)
-	if !strings.HasPrefix(secret, "nexi_") && !strings.HasPrefix(secret, "nexr_") && !strings.HasPrefix(secret, "nexb_") {
+	if !strings.HasPrefix(secret, "nexi_") && !strings.HasPrefix(secret, "nexr_") && !strings.HasPrefix(secret, "nexb_") && !strings.HasPrefix(secret, "nexk_") {
 		return cached{}, ErrInvalid
 	}
 	h := sha256.Sum256([]byte(secret))
@@ -282,7 +290,7 @@ func (a *Auth) verify(ctx context.Context, secret, wantKind string) (cached, err
 		a.mu.Unlock()
 	}
 	switch {
-	case wantKind == "" && c.kind == KindBrowser:
+	case wantKind == "" && (c.kind == KindBrowser || c.kind == KindBackup):
 		return cached{}, ErrInvalid
 	case wantKind != "" && c.kind != wantKind:
 		return cached{}, ErrInvalid

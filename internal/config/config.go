@@ -52,6 +52,33 @@ type ServerConfig struct {
 	Limits     LimitsConfig     `yaml:"limits"`
 	Sampling   ServerSampling   `yaml:"sampling"`
 	RUM        RUMConfig        `yaml:"rum"`
+	// Backup schedules backups of the data directory (docs/backup.md).
+	Backup BackupConfig `yaml:"backup"`
+}
+
+// BackupConfig controls scheduled backups (docs/backup.md). On-demand
+// backups (nexctl backup, nex-server backup) work whether or not this is
+// enabled.
+type BackupConfig struct {
+	// Enabled writes a backup every Interval into Dir.
+	Enabled bool `yaml:"enabled"`
+	// Dir holds scheduled backups; "" means <data_dir>/backups.
+	Dir string `yaml:"dir"`
+	// Interval between scheduled backups.
+	Interval Duration `yaml:"interval"`
+	// Keep is how many scheduled backups to keep; older ones are deleted.
+	Keep int `yaml:"keep"`
+	// MetaOnly backs up meta.db only (users, tokens, alert rules,
+	// dashboards, incidents, ...), not telemetry.
+	MetaOnly bool `yaml:"meta_only"`
+}
+
+// BackupDir is the scheduled backup directory.
+func (s ServerConfig) BackupDir() string {
+	if s.Backup.Dir != "" {
+		return s.Backup.Dir
+	}
+	return filepath.Join(s.DataDir, "backups")
 }
 
 // StorageConfig selects the telemetry storage backend (docs/storage-backends.md).
@@ -380,6 +407,7 @@ func Default() Config {
 				Enabled: true, MaxBodyBytes: 64 << 10,
 				TokenRequestsPerMinute: 6000, IPRequestsPerMinute: 120, MaxRoutes: 200,
 			},
+			Backup: BackupConfig{Interval: Duration(day), Keep: 7},
 		},
 		Agent: AgentConfig{
 			Server:       AgentServer{Endpoint: "localhost:4317"},

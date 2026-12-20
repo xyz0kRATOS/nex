@@ -20,6 +20,7 @@ import (
 	"github.com/xyz0kRATOS/nex/internal/config"
 	"github.com/xyz0kRATOS/nex/internal/server/alerts"
 	"github.com/xyz0kRATOS/nex/internal/server/auth"
+	"github.com/xyz0kRATOS/nex/internal/server/backup"
 	"github.com/xyz0kRATOS/nex/internal/server/incidents"
 	"github.com/xyz0kRATOS/nex/internal/server/logmetric"
 	"github.com/xyz0kRATOS/nex/internal/server/query"
@@ -64,6 +65,9 @@ type API struct {
 	AIRequestsPerHour int
 	// Browser describes browser monitoring setup (docs/browser.md).
 	Browser BrowserInfo
+	// Backups streams backups (docs/backup.md); nil when the storage
+	// backend can't make them.
+	Backups *backup.Runner
 
 	limiter    *limiter
 	aiLimiter  *limiter
@@ -105,6 +109,7 @@ func (a *API) Register(mux *http.ServeMux) {
 	a.registerAlerts(mux)
 	a.registerLimits(mux)
 	a.registerBrowser(mux)
+	a.registerBackup(mux)
 }
 
 // ------------------------------------------------------------------- auth ---

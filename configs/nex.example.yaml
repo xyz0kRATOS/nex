@@ -148,6 +148,15 @@ server:
     token_requests_per_minute: 6000 # beacons per browser token (whole site)
     ip_requests_per_minute: 120 # beacons per visitor address (/64 for IPv6)
     max_routes: 200 # distinct page routes per token; more become "/(other)"
+  backup:
+    # Scheduled online backups (a .tar.gz of consistent SQLite snapshots).
+    # On-demand backups (`nexctl backup`, `nex-server backup`) work either
+    # way. Copy backups off the machine; see docs/backup.md.
+    enabled: false
+    dir: "" # "" = <data_dir>/backups
+    interval: 1d
+    keep: 7 # newest scheduled backups kept; older ones are deleted
+    meta_only: false # true: users, tokens, rules, dashboards... but no telemetry
 
 agent:
   server:

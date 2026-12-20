@@ -57,6 +57,12 @@ const adminPassword = "integration-test-password"
 
 func startServer(t *testing.T) *testServer {
 	t.Helper()
+	return startServerWith(t, nil)
+}
+
+// startServerWith starts a server after letting mod adjust the config.
+func startServerWith(t *testing.T, mod func(*config.Config)) *testServer {
+	t.Helper()
 	flushInterval = 100 * time.Millisecond
 	dir := t.TempDir()
 	cfg := config.Default()
@@ -65,6 +71,9 @@ func startServer(t *testing.T) *testServer {
 	cfg.Server.DataDir = filepath.Join(dir, "data")
 	cfg.Server.Auth.BootstrapAdminPassword = adminPassword
 	cfg.Server.Auth.AgentTokenFile = filepath.Join(dir, "shared", "agent-token")
+	if mod != nil {
+		mod(&cfg)
+	}
 
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
