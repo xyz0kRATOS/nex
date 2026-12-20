@@ -121,7 +121,7 @@ All under `/api/v1/admin`, admin session only. Writes need
 | `POST /users/{id}/revoke-sessions` | `{}` | `{"revoked": N}` |
 | `DELETE /users/{id}` | `{}` | `204`. `400` for yourself, `409` for the last admin. |
 | `GET /tokens` | | `{"tokens": [{id, name, kind, prefix, created_at, last_used_at, revoked, rates, service?, origins?}]}` |
-| `POST /tokens` | `{"name", "kind": "ingest"\|"read"\|"browser", "rates"?, "service"?, "origins"?}` | `201 {"token", "secret"}`. `rates` ({logs, spans, points, bytes}: 0 default, -1 unlimited) is for ingest tokens; `service` and `origins` for browser tokens. |
+| `POST /tokens` | `{"name", "kind": "ingest"\|"read"\|"browser"\|"backup", "rates"?, "service"?, "origins"?}` | `201 {"token", "secret"}`. `rates` ({logs, spans, points, bytes}: 0 default, -1 unlimited) is for ingest tokens; `service` and `origins` for browser tokens. |
 | `PUT /tokens/{id}/rates` | `{"logs", "spans", "points", "bytes"}` | The token. Ingest tokens only. |
 | `DELETE /tokens/{id}` | `{}` | `204`; `409` if already revoked. |
 | `GET /audit` | see above | A page of entries, or a download. |
@@ -142,3 +142,24 @@ nexctl audit list --since 24h
 ```
 
 Its changes are recorded with actor `nexctl (<os user>)`.
+
+All commands (`nexctl --help` prints the same). Global flags:
+`--config FILE` (the server's `nex.yaml`) and `--data-dir DIR` (overrides
+`server.data_dir`, which also reads `$NEX_SERVER_DATA_DIR`).
+
+| Command | What it does |
+|---|---|
+| `token create --kind ingest\|read\|backup --name NAME [--rate RATES]` | Create a token; the secret is printed once. `--rate` is for ingest tokens ([scaling.md](scaling.md#ingest-quotas)). |
+| `token create --kind browser --name NAME [--service SVC] [--origin URL]...` | Create a browser (RUM) token ([browser.md](browser.md)). |
+| `token update ID\|PREFIX --rate RATES` | Change an ingest token's rate limits. |
+| `token list` | List tokens (id, prefix, kind, rates, last use). |
+| `token revoke ID\|PREFIX` | Revoke a token (running servers notice within 30s). |
+| `user create --email EMAIL [--role admin\|viewer] [--password PW]` | Create a user; the password is generated if omitted. |
+| `user passwd --email EMAIL [--password PW]` | Set a password (generated if omitted). |
+| `audit list [--actor TEXT] [--action ACTION] [--since 7d\|TIME] [--limit N]` | Audit entries, newest first (default 50). |
+| `backup --out FILE\|- [--server URL] [--token T\|--token-file F] [--meta-only] [--since T] [--until T]` | Download and verify a backup from a running server over HTTP; the only command that doesn't open the data directory ([backup.md](backup.md)). |
+| `version` | Build info. |
+
+Token prefixes: `nexi_` ingest, `nexr_` read, `nexb_` browser, `nexk_`
+backup. `ID|PREFIX` is the numeric id or the first nine characters shown by
+`token list` (for example `nexi_AbCd`).

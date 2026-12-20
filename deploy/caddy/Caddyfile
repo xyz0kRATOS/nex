@@ -1,6 +1,16 @@
 # Used by `docker compose --profile tls up`. Caddy obtains and renews a
 # certificate for $NEX_DOMAIN automatically (ports 80 and 443 must be reachable).
+#
+# Port 443 serves the dashboard, the API and OTLP/HTTP, and also OTLP/gRPC:
+# remote agents can use NEX_AGENT_SERVER_ENDPOINT=$NEX_DOMAIN:443 with TLS
+# (the default), so the server's plaintext 4317 needn't be published.
 {$NEX_DOMAIN} {
 	encode zstd gzip
-	reverse_proxy nex-server:8080
+	# OTLP/gRPC (agents, SDKs) to the server's gRPC listener, over cleartext HTTP/2.
+	handle /opentelemetry.proto.collector.* {
+		reverse_proxy h2c://nex-server:4317
+	}
+	handle {
+		reverse_proxy nex-server:8080
+	}
 }

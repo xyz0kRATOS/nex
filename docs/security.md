@@ -5,7 +5,7 @@
 | Port | Default bind | Notes |
 |---|---|---|
 | nex-server 8080 | all interfaces (compose publishes it) | Dashboard and API. Put it behind TLS (the compose `tls` profile or your own proxy) before exposing it to the internet. Set `NEX_HTTP_BIND=127.0.0.1` when a local proxy fronts it. |
-| nex-server 4317 | all interfaces (compose publishes it) | OTLP/gRPC ingest; every request needs an ingest token. Plaintext unless the server has TLS certificates (`server.http.tls`, used for both HTTP and gRPC). Over the internet, configure TLS or restrict with `NEX_OTLP_BIND=127.0.0.1` / a firewall. |
+| nex-server 4317 | all interfaces (compose publishes it) | OTLP/gRPC ingest; every request needs an ingest token. Plaintext unless the server has TLS certificates (`server.http.tls`, used for both HTTP and gRPC). Over the internet, configure TLS or restrict with `NEX_OTLP_BIND=127.0.0.1` / a firewall; behind the `tls` profile, remote agents can use OTLP/gRPC over TLS on 443 instead ([deploy.md](deploy.md#connecting-remote-agents)). |
 | nex-agent 4317/4318 | `127.0.0.1` | Local OTLP receiver. In compose it listens on the private compose network only. |
 | nex-agent 13133 | `127.0.0.1` | Health and stats. Never expose it publicly. |
 

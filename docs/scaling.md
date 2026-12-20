@@ -43,7 +43,7 @@ limit for that token):
 
 ```sh
 nexctl token create --kind ingest --name edge-1 --rate logs=2000,bytes=5MiB
-nexctl token update edge-1-prefix --rate spans=unlimited
+nexctl token update nexi_AbCd --rate spans=unlimited   # ID or PREFIX from token list
 nexctl token list        # RATES column
 ```
 

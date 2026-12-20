@@ -121,7 +121,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 
 	sub := flag.NewFlagSet(rest[0]+" "+rest[1], flag.ContinueOnError)
 	sub.SetOutput(stderr)
-	kind := sub.String("kind", "", "token kind: ingest, read or browser")
+	kind := sub.String("kind", "", "token kind: ingest, read, browser or backup")
 	service := sub.String("service", "", "browser token: service name for its data (default: the token name)")
 	var origins originList
 	sub.Var(&origins, "origin", "browser token: allowed page origin, e.g. https://shop.example.com (repeatable)")

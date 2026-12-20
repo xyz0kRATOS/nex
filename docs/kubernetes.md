@@ -26,6 +26,13 @@ account: no client-go, so it stays within its memory budget (see
 
 The chart is in [`deploy/helm/nex`](../deploy/helm/nex).
 
+The chart and the manifests pull `ghcr.io/xyz0kratos/nex-server` and
+`nex-agent`, which are published only once a release is tagged (none is
+yet). Until then build both images and push them to a registry your cluster
+can pull from, then set `server.image.repository`/`tag` and
+`agent.image.repository`/`tag` (or `images:` in a kustomize overlay). See
+[deploy.md](deploy.md#images-and-binaries-what-is-published).
+
 ```sh
 helm install nex ./deploy/helm/nex --namespace nex --create-namespace \
   --set server.adminPassword='change-me'
