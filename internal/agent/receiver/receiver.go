@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"time"
 
 	collogspb "go.opentelemetry.io/proto/otlp/collector/logs/v1"
@@ -18,6 +19,7 @@ import (
 	commonpb "go.opentelemetry.io/proto/otlp/common/v1"
 	resourcepb "go.opentelemetry.io/proto/otlp/resource/v1"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/peer"
 
 	"github.com/xyz0kRATOS/nex/internal/agent/pipeline"
 	"github.com/xyz0kRATOS/nex/internal/cli"
@@ -38,6 +40,9 @@ type Receiver struct {
 	// addTimeout is how long a request may wait for pipeline capacity before
 	// the client is told to back off.
 	addTimeout time.Duration
+	// PeerEnricher, if set, adds attributes based on the sender's IP address
+	// (e.g. the Kubernetes pod that sent the data). It runs before defaults.
+	PeerEnricher func(peer netip.Addr, res *resourcepb.Resource)
 }
 
 // New returns a receiver that adds defaults to every resource missing them.
@@ -57,7 +62,7 @@ func (r *Receiver) Run(ctx context.Context) error {
 
 	mux := http.NewServeMux()
 	otlprecv.RegisterHTTP(mux, r, MaxBody)
-	hs := cli.NewHTTPServer(r.cfg.HTTPListen, mux)
+	hs := cli.NewHTTPServer(r.cfg.HTTPListen, withPeer(mux))
 
 	errc := make(chan error, 2)
 	go func() {
@@ -83,11 +88,42 @@ func (r *Receiver) Run(ctx context.Context) error {
 	return nil
 }
 
-func (r *Receiver) enrich(res **resourcepb.Resource) {
+func (r *Receiver) enrich(ctx context.Context, res **resourcepb.Resource) {
 	if *res == nil {
 		*res = &resourcepb.Resource{}
 	}
+	if r.PeerEnricher != nil {
+		if a := peerAddr(ctx); a.IsValid() {
+			r.PeerEnricher(a, *res)
+		}
+	}
 	otlpx.SetMissing(*res, r.defaults)
+}
+
+type peerKey struct{}
+
+// withPeer records the HTTP client's address in the request context, where
+// gRPC keeps it natively.
+func withPeer(h http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if ap, err := netip.ParseAddrPort(req.RemoteAddr); err == nil {
+			req = req.WithContext(context.WithValue(req.Context(), peerKey{}, ap.Addr()))
+		}
+		h.ServeHTTP(w, req)
+	})
+}
+
+// peerAddr returns the sender's IP from an OTLP/HTTP or OTLP/gRPC context.
+func peerAddr(ctx context.Context) netip.Addr {
+	if a, ok := ctx.Value(peerKey{}).(netip.Addr); ok {
+		return a.Unmap()
+	}
+	if p, ok := peer.FromContext(ctx); ok && p.Addr != nil {
+		if ap, err := netip.ParseAddrPort(p.Addr.String()); err == nil {
+			return ap.Addr().Unmap()
+		}
+	}
+	return netip.Addr{}
 }
 
 func (r *Receiver) addCtx(ctx context.Context) (context.Context, context.CancelFunc) {
@@ -104,7 +140,7 @@ func busy(err error) error {
 // ConsumeLogs implements otlprecv.Sink.
 func (r *Receiver) ConsumeLogs(ctx context.Context, req *collogspb.ExportLogsServiceRequest) error {
 	for _, rl := range req.ResourceLogs {
-		r.enrich(&rl.Resource)
+		r.enrich(ctx, &rl.Resource)
 	}
 	ctx, cancel := r.addCtx(ctx)
 	defer cancel()
@@ -114,7 +150,7 @@ func (r *Receiver) ConsumeLogs(ctx context.Context, req *collogspb.ExportLogsSer
 // ConsumeMetrics implements otlprecv.Sink.
 func (r *Receiver) ConsumeMetrics(ctx context.Context, req *colmetricspb.ExportMetricsServiceRequest) error {
 	for _, rm := range req.ResourceMetrics {
-		r.enrich(&rm.Resource)
+		r.enrich(ctx, &rm.Resource)
 	}
 	ctx, cancel := r.addCtx(ctx)
 	defer cancel()
@@ -124,7 +160,7 @@ func (r *Receiver) ConsumeMetrics(ctx context.Context, req *colmetricspb.ExportM
 // ConsumeTraces implements otlprecv.Sink.
 func (r *Receiver) ConsumeTraces(ctx context.Context, req *coltracepb.ExportTraceServiceRequest) error {
 	for _, rs := range req.ResourceSpans {
-		r.enrich(&rs.Resource)
+		r.enrich(ctx, &rs.Resource)
 	}
 	ctx, cancel := r.addCtx(ctx)
 	defer cancel()

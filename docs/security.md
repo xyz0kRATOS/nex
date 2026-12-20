@@ -155,6 +155,28 @@ Off by default (`server.ai.enabled: false`). When you enable them:
 - Generic webhooks can be signed (HMAC-SHA256 over timestamp and body); see
   [Alerts](alerts.md#generic-webhook-format).
 
+## Kubernetes
+
+- The agent's ServiceAccount has **read-only** cluster-wide access
+  (get/list/watch) to pods, nodes, namespaces, events, ReplicaSets,
+  Deployments, StatefulSets, DaemonSets, Jobs and CronJobs, plus `get` on
+  `nodes/stats` (kubelet metrics). Its only write access is create, and
+  get/update on one Lease (`nex-agent-events`) in its own namespace, for
+  electing the agent that ships cluster events.
+- The agent **reads every container's logs** on its node through read-only
+  host mounts of `/var/log/pods` and `/var/log/containers`. It runs as root
+  for that (the files are root-only) but with all capabilities dropped, no
+  privilege escalation and a read-only root filesystem.
+- The service account token is re-read as it rotates and never logged; API
+  server TLS is verified against the cluster CA; responses are size-bounded.
+  Kubelet TLS is verified too unless you set
+  `kubelet_insecure_skip_verify` (common for self-signed kubelet
+  certificates).
+- The agent's OTLP Service is reachable from any pod (no authentication), as
+  the receiver is on a single host. Use a NetworkPolicy to restrict it.
+
+Details: [kubernetes.md](kubernetes.md#security).
+
 ## Container users
 
 - nex-server runs as the distroless `nonroot` user (UID 65532).

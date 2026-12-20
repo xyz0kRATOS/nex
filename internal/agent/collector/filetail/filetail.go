@@ -13,8 +13,10 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -42,8 +44,45 @@ const (
 
 var scope = &commonpb.InstrumentationScope{Name: "nex-agent/filelog"}
 
+// Decoded is one log line unwrapped from a container runtime's framing.
+type Decoded struct {
+	Text   string
+	Time   time.Time // source timestamp; zero: when read
+	Stream string    // stdout | stderr | ""
+}
+
+// Decoder unwraps a container runtime's per-line framing (CRI, Docker
+// json-file) and re-joins lines the runtime split. One decoder serves one
+// file.
+type Decoder interface {
+	// Decode consumes one physical line; ok is false while a split line is
+	// still incomplete (or the line was malformed and dropped).
+	Decode(line string) (d Decoded, ok bool)
+	// Flush returns a buffered incomplete line, if any.
+	Flush() (Decoded, bool)
+	// Pending reports whether a split line is buffered.
+	Pending() bool
+}
+
+// Dynamic describes files discovered at runtime rather than by globs, e.g.
+// Kubernetes pod logs.
+type Dynamic struct {
+	Name           string // collector name
+	CheckpointFile string // under the data dir
+	// Discover lists the files to tail; called on every scan.
+	Discover func() []string
+	// Describe returns a file's resource, log format and extra record
+	// attributes. It is called before every read so metadata that arrives
+	// after the file was opened is picked up.
+	Describe func(path string) (res *resourcepb.Resource, format string, attrs []*commonpb.KeyValue)
+	// NewDecoder returns the file's line decoder (nil: plain lines).
+	NewDecoder func(path string) Decoder
+}
+
 // Collector tails files.
 type Collector struct {
+	name      string
+	dyn       *Dynamic
 	cfgs      []config.FileCollector
 	sink      Sink
 	hostAttrs []*commonpb.KeyValue
@@ -56,6 +95,7 @@ type Collector struct {
 	ScanInterval time.Duration
 
 	files   map[string]*tailed
+	buf     []byte // read buffer shared by all files (reads happen on one goroutine)
 	ckpt    map[string]checkpoint
 	initial bool // first scan: pre-existing files without a checkpoint start at the end
 }
@@ -72,7 +112,8 @@ type tailed struct {
 	info     os.FileInfo
 	offset   int64
 	partial  []byte
-	joiner   *logparse.Joiner
+	joiners  map[string]*logparse.Joiner // by stream ("" for plain files)
+	decoder  Decoder
 	lastLine time.Time
 	resource *resourcepb.Resource
 	attrs    []*commonpb.KeyValue
@@ -84,7 +125,7 @@ type tailed struct {
 // New returns a file collector. dataDir holds offset checkpoints.
 func New(cfgs []config.FileCollector, sink Sink, hostAttrs []*commonpb.KeyValue, dataDir string, log *slog.Logger) *Collector {
 	return &Collector{
-		cfgs: cfgs, sink: sink, hostAttrs: hostAttrs, log: log,
+		name: "files", cfgs: cfgs, sink: sink, hostAttrs: hostAttrs, log: log,
 		ckptPath:     filepath.Join(dataDir, "filetail.json"),
 		PollInterval: 250 * time.Millisecond,
 		ScanInterval: 5 * time.Second,
@@ -94,8 +135,17 @@ func New(cfgs []config.FileCollector, sink Sink, hostAttrs []*commonpb.KeyValue,
 	}
 }
 
+// NewDynamic returns a collector that tails the files d discovers, with the
+// same rotation handling and checkpointing as glob-configured files.
+func NewDynamic(d Dynamic, sink Sink, hostAttrs []*commonpb.KeyValue, dataDir string, log *slog.Logger) *Collector {
+	c := New(nil, sink, hostAttrs, dataDir, log)
+	c.name, c.dyn = d.Name, &d
+	c.ckptPath = filepath.Join(dataDir, d.CheckpointFile)
+	return c
+}
+
 // Name implements the agent collector interface.
-func (c *Collector) Name() string { return "files" }
+func (c *Collector) Name() string { return c.name }
 
 // Run tails until ctx is cancelled.
 func (c *Collector) Run(ctx context.Context) error {
@@ -156,6 +206,16 @@ func (c *Collector) scan() {
 			}
 		}
 	}
+	if c.dyn != nil {
+		for _, p := range c.dyn.Discover() {
+			if _, ok := c.files[p]; ok {
+				continue
+			}
+			if err := c.open(p, "", "", false); err != nil {
+				c.log.Debug("open log file", "path", p, "err", err)
+			}
+		}
+	}
 }
 
 func excluded(p string, patterns []string) bool {
@@ -186,9 +246,16 @@ func (c *Collector) open(p, service, format string, fromStart bool) error {
 		service = strings.TrimSuffix(base, filepath.Ext(base))
 	}
 	t := &tailed{
-		path: p, f: f, info: info, joiner: logparse.NewJoiner(), format: format,
-		resource: c.resourceFor(service),
-		attrs:    []*commonpb.KeyValue{otlpx.Str("log.file.path", p), otlpx.Str("log.file.name", filepath.Base(p))},
+		path: p, f: f, info: info, joiners: map[string]*logparse.Joiner{}, format: format,
+		attrs: []*commonpb.KeyValue{otlpx.Str("log.file.path", p), otlpx.Str("log.file.name", filepath.Base(p))},
+	}
+	if c.dyn != nil {
+		c.describe(t)
+		if c.dyn.NewDecoder != nil {
+			t.decoder = c.dyn.NewDecoder(p)
+		}
+	} else {
+		t.resource = c.resourceFor(service)
 	}
 	t.fp, t.fpLen = fingerprint(f, info.Size())
 
@@ -211,8 +278,48 @@ func (c *Collector) open(p, service, format string, fromStart bool) error {
 		return err
 	}
 	c.files[p] = t
-	c.log.Info("tailing file", "path", p, "service", service, "offset", t.offset)
+	c.log.Info("tailing file", "path", p, "service", otlpx.Get(t.resource.GetAttributes(), "service.name"), "offset", t.offset)
 	return nil
+}
+
+// describe refreshes a dynamic file's resource, format and attributes.
+func (c *Collector) describe(t *tailed) {
+	res, format, attrs := c.dyn.Describe(t.path)
+	if res == nil {
+		res = &resourcepb.Resource{}
+	}
+	if res == t.resource && format == t.format && len(attrs) == 0 && len(t.attrs) == 1 {
+		return // unchanged (the common case: called before every read)
+	}
+	t.resource, t.format = res, format
+	t.attrs = append(t.attrs[:0:0], otlpx.Str("log.file.path", t.path))
+	t.attrs = append(t.attrs, attrs...)
+}
+
+var streamAttr = map[string]*commonpb.KeyValue{
+	"stdout": otlpx.Str("log.iostream", "stdout"),
+	"stderr": otlpx.Str("log.iostream", "stderr"),
+}
+
+func (t *tailed) joiner(stream string) *logparse.Joiner {
+	j := t.joiners[stream]
+	if j == nil {
+		j = logparse.NewJoiner()
+		t.joiners[stream] = j
+	}
+	return j
+}
+
+func (t *tailed) pending() bool {
+	if t.decoder != nil && t.decoder.Pending() {
+		return true
+	}
+	for _, j := range t.joiners {
+		if j.Pending() {
+			return true
+		}
+	}
+	return false
 }
 
 func (c *Collector) resourceFor(service string) *resourcepb.Resource {
@@ -263,12 +370,40 @@ func (c *Collector) closeFile(t *tailed) {
 func (c *Collector) readAll(ctx context.Context, t *tailed, final bool) {
 	var out []*logspb.LogRecord
 	now := time.Now()
-	emit := func(lines []logparse.Line) {
+	if c.dyn != nil {
+		c.describe(t)
+	}
+	emit := func(stream string, lines []logparse.Line) {
+		attrs := t.attrs
+		if a := streamAttr[stream]; a != nil {
+			attrs = append(attrs[:len(attrs):len(attrs)], a)
+		}
 		for _, l := range lines {
-			out = append(out, logparse.ParseAs(t.format, l.Text).ToOTLP(time.Time{}, now, t.attrs...))
+			ts := time.Time{}
+			if t.decoder != nil {
+				ts = l.Time // the runtime's timestamp beats one parsed from the text
+			}
+			out = append(out, logparse.ParseAs(t.format, l.Text).ToOTLP(ts, now, attrs...))
 		}
 	}
-	buf := make([]byte, readChunk)
+	add := func(line string) {
+		if t.decoder == nil {
+			emit("", t.joiner("").Add(logparse.Line{Text: line, Time: now}))
+			return
+		}
+		d, ok := t.decoder.Decode(line)
+		if !ok {
+			return
+		}
+		if d.Time.IsZero() {
+			d.Time = now
+		}
+		emit(d.Stream, t.joiner(d.Stream).Add(logparse.Line{Text: d.Text, Time: d.Time}))
+	}
+	if c.buf == nil {
+		c.buf = make([]byte, readChunk)
+	}
+	buf := c.buf
 	for {
 		n, err := t.f.Read(buf)
 		if n > 0 {
@@ -286,10 +421,10 @@ func (c *Collector) readAll(ctx context.Context, t *tailed, final bool) {
 					line = line[:maxLineBytes]
 				}
 				t.lastLine = now
-				emit(t.joiner.Add(logparse.Line{Text: line, Time: now}))
+				add(line)
 			}
 			if len(data) > maxLineBytes { // runaway line
-				emit(t.joiner.Add(logparse.Line{Text: string(data[:maxLineBytes]), Time: now}))
+				add(string(data[:maxLineBytes]))
 				data = nil
 			}
 			t.partial = append(t.partial[:0], data...)
@@ -299,11 +434,21 @@ func (c *Collector) readAll(ctx context.Context, t *tailed, final bool) {
 		}
 	}
 	if final && len(t.partial) > 0 {
-		emit(t.joiner.Add(logparse.Line{Text: string(t.partial), Time: now}))
+		add(string(t.partial))
 		t.partial = nil
 	}
-	if final || (t.joiner.Pending() && now.Sub(t.lastLine) >= idleJoin) {
-		emit(t.joiner.Flush())
+	if final && t.decoder != nil {
+		if d, ok := t.decoder.Flush(); ok {
+			if d.Time.IsZero() {
+				d.Time = now
+			}
+			emit(d.Stream, t.joiner(d.Stream).Add(logparse.Line{Text: d.Text, Time: d.Time}))
+		}
+	}
+	for _, stream := range slices.Sorted(maps.Keys(t.joiners)) {
+		if j := t.joiners[stream]; final || (j.Pending() && now.Sub(t.lastLine) >= idleJoin) {
+			emit(stream, j.Flush())
+		}
 	}
 	if t.fpLen < fpBytes {
 		t.fp, t.fpLen = fingerprint(t.f, t.offset)
@@ -322,7 +467,7 @@ func (c *Collector) readAll(ctx context.Context, t *tailed, final bool) {
 	// Only checkpoint bytes that are fully emitted (not a buffered partial line
 	// or a pending multi-line record).
 	pending := int64(len(t.partial))
-	if t.joiner.Pending() {
+	if t.pending() {
 		return
 	}
 	c.ckpt[t.path] = checkpoint{Offset: t.offset - pending, FP: t.fp, FPLen: t.fpLen}

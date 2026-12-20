@@ -1,0 +1,10 @@
+apiVersion: v2
+name: nex
+description: Self-hosted observability with automated incident investigation (nex-server + nex-agent DaemonSet)
+type: application
+version: 0.1.0
+appVersion: "latest"
+home: https://github.com/xyz0kRATOS/nex
+sources:
+  - https://github.com/xyz0kRATOS/nex
+keywords: [observability, logs, metrics, traces, opentelemetry, incidents]

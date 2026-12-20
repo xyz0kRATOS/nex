@@ -9,7 +9,8 @@ nex-server over OTLP/gRPC.
  Docker stats/logs/events ──────┤
  log files ─────────────────────┼─▶ redaction ─▶ pipeline ─▶ exporter ─▶ nex-server
  Prometheus /metrics ───────────┤                  │  ▲
- Windows Event Log ─────────────┘                  ▼  │
+ Windows Event Log ─────────────┤                  ▼  │
+ Kubernetes pods/events ────────┘
                                   disk spool (when the server is slow or down)
 ```
 
@@ -21,6 +22,7 @@ nex-server over OTLP/gRPC.
 | **Docker** | on, every 10s | Per-container CPU (cores and % of limit), memory (% of limit), network and disk I/O, uptime, restarts. Logs from every running container. Lifecycle events: start, exit code, OOM kill, restart, health status. |
 | **Log files** | off | Lines from files matching `agent.collectors.files[].include` globs. |
 | **Prometheus** | on for labelled containers | `/metrics` endpoints you list in `agent.collectors.prometheus.targets`, plus Docker containers labelled `nex.scrape=true`. See [Prometheus scraping](#prometheus-scraping). |
+| **Kubernetes** | on when running in a pod | Container logs from `/var/log/pods` (CRI and json-file formats), `k8s.*` attributes from the node's pods, container restarts and OOM kills, cluster events (one elected agent), kubelet CPU/memory metrics, Prometheus scraping of annotated pods. See [kubernetes.md](kubernetes.md). |
 | **Windows Event Log** | on (Windows only) | The Application and System channels; Security on request. See [Windows Event Log](#windows-event-log). |
 | **Integrations** | off | Presets for nginx, Caddy, PostgreSQL, MySQL and Redis: their log files with the right parser, plus their metrics endpoint. See [integrations.md](integrations.md). |
 | **OTLP receiver** | on, loopback | Anything your apps send with an OpenTelemetry SDK, on `127.0.0.1:4317` (gRPC) and `127.0.0.1:4318` (HTTP). |
@@ -285,6 +287,12 @@ docker run -d --name nex-agent --restart unless-stopped \
 Mounting `/` at `/hostfs` lets the agent report the host's metrics, hostname
 and machine ID instead of its own container's. Set `NEX_HOSTNAME` to override
 the reported host name.
+
+### On Kubernetes
+
+Run the agent as a DaemonSet with the Helm chart or the plain manifests; see
+[kubernetes.md](kubernetes.md). It turns on its Kubernetes collector by
+itself when it finds `KUBERNETES_SERVICE_HOST`.
 
 ### As a Linux binary
 

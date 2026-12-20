@@ -1,0 +1,20 @@
+# Plain manifests for nex on Kubernetes: `kubectl apply -k deploy/kubernetes`.
+# See docs/kubernetes.md. Overlays can patch images, storage size, resources
+# and the agent's environment (NEX_* variables, docs/config.md).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: nex
+labels:
+  - pairs:
+      app.kubernetes.io/part-of: nex
+resources:
+  - namespace.yaml
+  - server.yaml
+  - agent-rbac.yaml
+  - agent.yaml
+  # - ingress.yaml   # optional: expose the dashboard through an ingress controller
+images:
+  - name: ghcr.io/xyz0kratos/nex-server
+    newTag: latest
+  - name: ghcr.io/xyz0kratos/nex-agent
+    newTag: latest

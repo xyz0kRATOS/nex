@@ -149,6 +149,7 @@ func (c *Config) validateAgentSources() error {
 	if e := a.Collectors.EventLog; e.Enabled && len(e.Channels) == 0 {
 		errs = append(errs, errors.New("agent.collectors.eventlog.channels: at least one channel required when enabled"))
 	}
+	errs = append(errs, a.Collectors.Kubernetes.validate())
 	for i, in := range a.Integrations {
 		field := fmt.Sprintf("agent.integrations[%d]", i)
 		if !slices.Contains(IntegrationTypes, in.Type) {
