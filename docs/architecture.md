@@ -69,6 +69,7 @@ internal/
     api/        REST API, sessions, live tail
     promapi/    Prometheus-compatible query API and PromQL subset (Grafana)
     auth/       tokens, users, sessions, first-run bootstrap
+    audit/      audit log of sign-ins and admin changes (docs/admin.md)
     incidents/  detection job, incident grouping and lifecycle, storage
     saved/      saved log searches and custom dashboards
     slo/        SLO definitions, budget and burn-rate evaluation
@@ -121,7 +122,7 @@ use it as their `HEALTHCHECK` because the distroless base has no shell or curl.
                                         incidents, saved searches, dashboards, SLOs,
                                         log-metric definitions, alert channels/
                                         rules/silences, notification log, uptime
-                                        checks and results
+                                        checks and results, audit log
 <data_dir>/logs/logs-YYYYMMDD.db        log records + FTS5 full-text index
 <data_dir>/spans/spans-YYYYMMDD.db      spans + one summary row per trace
 <data_dir>/metrics/metrics-YYYYMMDD.db  raw metric points

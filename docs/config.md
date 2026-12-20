@@ -57,6 +57,7 @@ by underscores. Precedence: defaults < file < environment.
 | `server.limits.logs_per_second` | `NEX_SERVER_LIMITS_LOGS_PER_SECOND` |
 | `agent.sampling.probability` | `NEX_AGENT_SAMPLING_PROBABILITY` |
 | `server.rum.enabled` | `NEX_SERVER_RUM_ENABLED` |
+| `server.audit.retention` | `NEX_SERVER_AUDIT_RETENTION` |
 
 Two extra variables are not config fields:
 
@@ -191,13 +192,22 @@ See [Browser monitoring](browser.md).
 | `server.rum.ip_requests_per_minute` | `120` | Beacons per client address (IPv6 per /64). |
 | `server.rum.max_routes` | `200` | Distinct page routes per token (1–10000); more are recorded as `/(other)`. |
 
+## Audit log
+
+| Key | Default | Meaning |
+|---|---|---|
+| `server.audit.retention` | `365d` | How long audit entries (sign-ins, user and token changes, every admin change) are kept in `meta.db`. At least `1d`. |
+
+See [Administration](admin.md#audit-log) for what is recorded.
+
 ## Secrets
 
 `server.auth.bootstrap_admin_password`, `server.ai.api_key`, `agent.server.token`,
 `agent.collectors.prometheus.targets[].bearer_token`,
 `agent.redaction.hash_salt` and the channel settings `url`, `routing_key`,
 `secret` and `password` under `server.alerts.channels` are secrets.
-`config print` shows them as `<redacted>`. Prefer passing them as environment
+`config print` and the dashboard's Admin, Settings page
+([admin.md](admin.md)) show them as `<redacted>`. Prefer passing them as environment
 variables (for example from a `.env` file that is not committed) over writing
 them in `nex.yaml`.
 

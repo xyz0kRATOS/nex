@@ -256,6 +256,12 @@ See [SLOs and log-based metrics](slo.md).
 | `PUT /log-metrics/{id}` | `{"query","group_by_service"?,"description"?}` | Admin; the name can't change. |
 | `DELETE /log-metrics/{id}` | | Admin; counted data stays until retention. |
 
+### Admin
+
+Users, API tokens, the audit log and the effective settings, under
+`/api/v1/admin/*`, for admin sessions only (API tokens get 403). See
+[Administration](admin.md#admin-api).
+
 ### Export
 
 `GET /logs`, `/traces`, `/metrics/query`, `/services/{name}/red` and

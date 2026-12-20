@@ -73,6 +73,13 @@ container's view instead.
   (directly or via a proxy setting `X-Forwarded-Proto: https`).
 - The first-start admin password, if generated, appears once in the server
   log. Change it with `nexctl user passwd --email admin@localhost`.
+- The admin API (`/api/v1/admin/*`: users, tokens, audit log, settings)
+  needs an admin session; API tokens get 403. The last admin can't be
+  deleted or demoted.
+- Sign-ins (including failures, with the email tried), user and token
+  changes, and every change an admin makes are recorded in an audit log
+  kept for `server.audit.retention`. Request bodies, passwords and token
+  secrets are never recorded. See [Administration](admin.md).
 
 ## Prometheus API
 
