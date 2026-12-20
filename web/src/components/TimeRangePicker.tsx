@@ -80,8 +80,9 @@ export function TimeRangePicker() {
             Absolute
           </div>
           <div className="field" style={{ marginBottom: 6 }}>
-            <label>From</label>
+            <label htmlFor="range-from">From</label>
             <input
+              id="range-from"
               className="input"
               type="datetime-local"
               value={from}
@@ -89,8 +90,9 @@ export function TimeRangePicker() {
             />
           </div>
           <div className="field" style={{ marginBottom: 10 }}>
-            <label>To</label>
+            <label htmlFor="range-to">To</label>
             <input
+              id="range-to"
               className="input"
               type="datetime-local"
               value={to}

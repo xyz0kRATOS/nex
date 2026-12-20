@@ -5,7 +5,7 @@ import { api } from "../api/client";
 import type { Edge, REDPoint } from "../api/types";
 import { Page } from "../components/Layout";
 import { Chart } from "../components/Chart";
-import { Empty, Loading, Panel, Stat } from "../components/common";
+import { Empty, ErrorBox, Loading, Panel, Stat } from "../components/common";
 import { apiRange, resolveRange, stepFor } from "../lib/time";
 import { errClass, fmtMs, fmtNum, fmtPct, fmtRate, fmtPctAuto } from "../lib/format";
 import { useRange, useSearchParams } from "../lib/hooks";
@@ -53,6 +53,19 @@ export function EdgePage() {
   );
   const calleeIsService = !child.includes(":") && !child.includes(".");
 
+  if (!parent || !child)
+    return (
+      <Page title="Dependency">
+        <Empty>
+          No dependency selected. Open one from a service's dependency table or the{" "}
+          <Link to="/map" search={rangeOnly}>
+            service map
+          </Link>
+          .
+        </Empty>
+      </Page>
+    );
+
   return (
     <Page
       title={
@@ -98,6 +111,8 @@ export function EdgePage() {
         <Panel title="Calls" sub="per second">
           {red.isPending ? (
             <Loading />
+          ) : red.error ? (
+            <ErrorBox error={red.error} />
           ) : !pts.length ? (
             <Empty>No calls in this range.</Empty>
           ) : (

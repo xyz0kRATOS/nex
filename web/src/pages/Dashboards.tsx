@@ -650,8 +650,13 @@ function PanelEditor({
         }}
       >
         <div className="field">
-          <label>Type</label>
-          <select className="select" value={p.type} onChange={(e) => setType(e.target.value as PanelType)}>
+          <label htmlFor="panel-type">Type</label>
+          <select
+            id="panel-type"
+            className="select"
+            value={p.type}
+            onChange={(e) => setType(e.target.value as PanelType)}
+          >
             <option value="metric">Metric chart</option>
             <option value="red">Service RED chart</option>
             <option value="logs">Log count chart</option>
@@ -659,8 +664,9 @@ function PanelEditor({
           </select>
         </div>
         <div className="field">
-          <label>Title</label>
+          <label htmlFor="panel-title">Title</label>
           <input
+            id="panel-title"
             className="input"
             value={p.title}
             placeholder="(automatic)"
@@ -670,8 +676,9 @@ function PanelEditor({
         {p.type === "stat" && (
           <>
             <div className="field">
-              <label>Source</label>
+              <label htmlFor="panel-source">Source</label>
               <select
+                id="panel-source"
                 className="select"
                 value={source}
                 onChange={(e) => setSource(e.target.value as Exclude<PanelType, "stat">)}
@@ -682,8 +689,9 @@ function PanelEditor({
               </select>
             </div>
             <div className="field">
-              <label>Reduce</label>
+              <label htmlFor="panel-reduce">Reduce</label>
               <select
+                id="panel-reduce"
                 className="select"
                 value={p.stat?.reduce ?? "avg"}
                 onChange={(e) =>
@@ -700,8 +708,9 @@ function PanelEditor({
         {source === "metric" && (
           <>
             <div className="field">
-              <label>Metric</label>
+              <label htmlFor="panel-metric">Metric</label>
               <input
+                id="panel-metric"
                 className="input mono"
                 list="dash-metric-names"
                 value={p.metric?.name ?? ""}
@@ -714,8 +723,9 @@ function PanelEditor({
               </datalist>
             </div>
             <div className="field">
-              <label>Service (optional)</label>
+              <label htmlFor="panel-service-optional">Service (optional)</label>
               <input
+                id="panel-service-optional"
                 className="input"
                 value={p.metric?.service ?? ""}
                 onChange={(e) =>
@@ -724,8 +734,9 @@ function PanelEditor({
               />
             </div>
             <div className="field">
-              <label>Aggregate</label>
+              <label htmlFor="panel-aggregate">Aggregate</label>
               <select
+                id="panel-aggregate"
                 className="select"
                 value={p.metric?.agg ?? "avg"}
                 onChange={(e) =>
@@ -738,8 +749,9 @@ function PanelEditor({
               </select>
             </div>
             <div className="field">
-              <label>Group by</label>
+              <label htmlFor="panel-group-by">Group by</label>
               <select
+                id="panel-group-by"
                 className="select"
                 value={p.metric?.group_by ?? ""}
                 onChange={(e) =>
@@ -761,8 +773,9 @@ function PanelEditor({
         {source === "red" && (
           <>
             <div className="field">
-              <label>Service</label>
+              <label htmlFor="panel-service">Service</label>
               <select
+                id="panel-service"
                 className="select"
                 value={p.red?.service ?? ""}
                 onChange={(e) => setP({ ...p, red: { show: "rate", ...p.red, service: e.target.value } })}
@@ -774,8 +787,9 @@ function PanelEditor({
               </select>
             </div>
             <div className="field">
-              <label>Operation (optional)</label>
+              <label htmlFor="panel-operation-optional">Operation (optional)</label>
               <input
+                id="panel-operation-optional"
                 className="input"
                 value={p.red?.operation ?? ""}
                 onChange={(e) =>
@@ -784,8 +798,9 @@ function PanelEditor({
               />
             </div>
             <div className="field">
-              <label>Show</label>
+              <label htmlFor="panel-show">Show</label>
               <select
+                id="panel-show"
                 className="select"
                 value={p.red?.show ?? "rate"}
                 onChange={(e) =>
@@ -801,8 +816,9 @@ function PanelEditor({
         )}
         {source === "logs" && (
           <div className="field" style={{ gridColumn: "span 2" }}>
-            <label>Log search</label>
+            <label htmlFor="panel-log-search">Log search</label>
             <input
+              id="panel-log-search"
               className="input mono"
               value={p.logs?.q ?? ""}
               placeholder='service:checkout "payment declined"'
@@ -811,9 +827,10 @@ function PanelEditor({
           </div>
         )}
         <div className="field">
-          <label>Width (1-12) × height (1-6)</label>
+          <label htmlFor="panel-width">Width (1-12) × height (1-6)</label>
           <span style={{ display: "flex", gap: 6 }}>
             <input
+              id="panel-width"
               className="input"
               type="number"
               min={1}
@@ -823,6 +840,7 @@ function PanelEditor({
             />
             <input
               className="input"
+              aria-label="Height (1-6)"
               type="number"
               min={1}
               max={6}

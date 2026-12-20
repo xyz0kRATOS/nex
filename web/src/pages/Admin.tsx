@@ -1,7 +1,7 @@
 // Admin pages (docs/admin.md): users, API tokens, the audit log and the
 // effective settings. The server enforces admin access; these pages only
 // hide themselves from viewers.
-import { useState, type FormEvent, type ReactNode } from "react";
+import { useId, useState, type FormEvent, type ReactNode } from "react";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, buildUrl } from "../api/client";
 import type {
@@ -158,6 +158,7 @@ function UsersInner() {
       {reveal && <SecretReveal {...reveal} onDone={() => setReveal(null)} />}
       <Panel title="New user">
         <form
+          className="stack-narrow"
           style={{ display: "grid", gridTemplateColumns: "1fr 140px 1fr auto", gap: 10, alignItems: "end" }}
           onSubmit={(e: FormEvent) => {
             e.preventDefault();
@@ -165,8 +166,9 @@ function UsersInner() {
           }}
         >
           <div className="field">
-            <label>Email</label>
+            <label htmlFor="admin-email">Email</label>
             <input
+              id="admin-email"
               className="input"
               type="email"
               value={f.email}
@@ -174,15 +176,21 @@ function UsersInner() {
             />
           </div>
           <div className="field">
-            <label>Role</label>
-            <select className="select" value={f.role} onChange={(e) => setF({ ...f, role: e.target.value })}>
+            <label htmlFor="admin-role">Role</label>
+            <select
+              id="admin-role"
+              className="select"
+              value={f.role}
+              onChange={(e) => setF({ ...f, role: e.target.value })}
+            >
               <option value="viewer">viewer</option>
               <option value="admin">admin</option>
             </select>
           </div>
           <div className="field">
-            <label>Password (blank: generate one)</label>
+            <label htmlFor="admin-password-blank-generate-one">Password (blank: generate one)</label>
             <input
+              id="admin-password-blank-generate-one"
               className="input"
               type="password"
               autoComplete="new-password"
@@ -301,12 +309,17 @@ function parseRates(t: RateText): TokenRates | string {
 }
 
 function RateFields({ value, onChange }: { value: RateText; onChange: (v: RateText) => void }) {
+  // Rendered twice at once (new token form, a row being edited): ids must differ.
+  const id = useId();
   return (
     <>
       {RATE_KEYS.map((k) => (
         <div className="field" key={k}>
-          <label>{k === "bytes" ? "Bytes /s" : `${k[0]!.toUpperCase()}${k.slice(1)} /s`}</label>
+          <label htmlFor={`${id}-${k}`}>
+            {k === "bytes" ? "Bytes /s" : `${k[0]!.toUpperCase()}${k.slice(1)} /s`}
+          </label>
           <input
+            id={`${id}-${k}`}
             className="input mono"
             placeholder="default"
             value={value[k]}
@@ -412,8 +425,9 @@ function TokensInner() {
         <form onSubmit={submit}>
           <div className="form-grid" style={{ padding: 0 }}>
             <div className="field">
-              <label>Name</label>
+              <label htmlFor="admin-name">Name</label>
               <input
+                id="admin-name"
                 className="input"
                 placeholder="web-1"
                 value={f.name}
@@ -421,8 +435,9 @@ function TokensInner() {
               />
             </div>
             <div className="field">
-              <label>Kind</label>
+              <label htmlFor="admin-kind">Kind</label>
               <select
+                id="admin-kind"
                 className="select"
                 value={f.kind}
                 onChange={(e) => setF({ ...f, kind: e.target.value as TokenKind })}
@@ -437,16 +452,20 @@ function TokensInner() {
             {f.kind === "browser" && (
               <>
                 <div className="field">
-                  <label>Service (default: the name)</label>
+                  <label htmlFor="admin-service-default-the-name">Service (default: the name)</label>
                   <input
+                    id="admin-service-default-the-name"
                     className="input mono"
                     value={f.service}
                     onChange={(e) => setF({ ...f, service: e.target.value })}
                   />
                 </div>
                 <div className="field wide">
-                  <label>Allowed page origins (blank: any)</label>
+                  <label htmlFor="admin-allowed-page-origins-blank-any">
+                    Allowed page origins (blank: any)
+                  </label>
                   <input
+                    id="admin-allowed-page-origins-blank-any"
                     className="input mono"
                     placeholder="https://shop.example.com, https://*.example.org"
                     value={f.origins}
@@ -757,7 +776,7 @@ function SettingsInner() {
   const uptime = Number(s.status?.uptime_seconds ?? NaN);
   return (
     <Page title="Settings" noTime>
-      <div className="grid" style={{ gridTemplateColumns: "repeat(4, 1fr)", marginBottom: 12 }}>
+      <div className="grid stack-narrow" style={{ gridTemplateColumns: "repeat(4, 1fr)", marginBottom: 12 }}>
         <Stat label="Version" value={s.build.version} hint={`commit ${s.build.commit}`} />
         <Stat
           label="Built"

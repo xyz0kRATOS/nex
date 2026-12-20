@@ -89,6 +89,19 @@ a {
 a:hover {
   text-decoration: underline;
 }
+/* An action that looks like a link (no URL to go to). */
+button.link {
+  background: none;
+  border: 0;
+  padding: 0;
+  font: inherit;
+  color: var(--accent);
+  cursor: pointer;
+  text-align: left;
+}
+button.link:hover {
+  text-decoration: underline;
+}
 
 code,
 .mono {
@@ -282,6 +295,9 @@ textarea {
   color: var(--text-muted);
   font-size: 12px;
 }
+.contents {
+  display: contents;
+}
 .toolbar {
   display: flex;
   gap: 8px;
@@ -463,6 +479,11 @@ th.sortable:hover {
 }
 .error-box {
   color: var(--err);
+}
+/* Server validation errors list one problem per line. */
+.error-box,
+.form-actions .err {
+  white-space: pre-line;
 }
 .spinner {
   width: 14px;
@@ -1269,4 +1290,66 @@ table.data tr.selected td {
   background: var(--bg);
   overflow-wrap: anywhere;
   user-select: all;
+}
+
+/* ---------- phones and narrow windows ---------- */
+/* The sidebar becomes a scrolling strip above the page; wide tables scroll
+   inside their panel instead of pushing the page sideways. */
+@media (max-width: 720px) {
+  .app {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+  .sidebar {
+    flex-direction: row;
+    align-items: center;
+    overflow-x: auto;
+    overflow-y: hidden;
+    border-right: 0;
+    border-bottom: 1px solid var(--border);
+    padding: 6px;
+    gap: 4px;
+  }
+  .sidebar .brand {
+    padding: 0 6px;
+  }
+  .sidebar > *,
+  .sidebar-foot > * {
+    flex-shrink: 0;
+    white-space: nowrap;
+  }
+  .nav-section {
+    margin: 0 0 0 8px;
+  }
+  .sidebar-foot {
+    flex-direction: row;
+    align-items: center;
+    margin: 0 0 0 8px;
+    padding: 0;
+  }
+  .sidebar-foot .truncate {
+    display: none;
+  }
+  .topbar {
+    flex-wrap: wrap;
+    padding: 8px 10px;
+  }
+  .content {
+    padding: 10px;
+  }
+  .grid.cols-2,
+  .grid.cols-3,
+  .grid.cols-4 {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .panel > :last-child {
+    overflow-x: auto;
+  }
+  /* Layouts with fixed columns set inline: one column. */
+  .stack-narrow {
+    grid-template-columns: minmax(0, 1fr) !important;
+  }
+  .dash-grid > .panel {
+    grid-column: 1 / -1 !important;
+  }
 }
