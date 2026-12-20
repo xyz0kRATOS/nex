@@ -229,6 +229,37 @@ func (a *Auth) UserCount(ctx context.Context) (int, error) {
 	return n, err
 }
 
+// ListUsers returns every user (id, email, role), ordered by email.
+func (a *Auth) ListUsers(ctx context.Context) ([]User, error) {
+	rs, err := a.db.QueryContext(ctx, `SELECT id, email, role FROM users ORDER BY email LIMIT 1000`)
+	if err != nil {
+		return nil, err
+	}
+	defer rs.Close()
+	out := []User{}
+	for rs.Next() {
+		var u User
+		if err := rs.Scan(&u.ID, &u.Email, &u.Role); err != nil {
+			return nil, err
+		}
+		out = append(out, u)
+	}
+	return out, rs.Err()
+}
+
+// ErrNoUser is returned by GetUser for an unknown id.
+var ErrNoUser = errors.New("user not found")
+
+// GetUser returns one user.
+func (a *Auth) GetUser(ctx context.Context, id int64) (User, error) {
+	var u User
+	err := a.db.QueryRowContext(ctx, `SELECT id, email, role FROM users WHERE id = ?`, id).Scan(&u.ID, &u.Email, &u.Role)
+	if errors.Is(err, sql.ErrNoRows) {
+		return u, ErrNoUser
+	}
+	return u, err
+}
+
 // CreateUser adds a user. Passwords must be at least 10 characters.
 func (a *Auth) CreateUser(ctx context.Context, email, password, role string) (User, error) {
 	email = strings.ToLower(strings.TrimSpace(email))

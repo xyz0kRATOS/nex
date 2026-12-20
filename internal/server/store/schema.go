@@ -113,6 +113,29 @@ CREATE TABLE kv (
 );
 CREATE INDEX incidents_started ON incidents(started_at);
 CREATE INDEX incidents_status ON incidents(status)`,
+	// incident workflow (acknowledge, assign, resolve/reopen by hand,
+	// postmortem link), the AI summary, and the action log shown in the
+	// incident timeline.
+	`ALTER TABLE incidents ADD COLUMN ack_at INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE incidents ADD COLUMN ack_by TEXT NOT NULL DEFAULT '';
+ALTER TABLE incidents ADD COLUMN assignee_id INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE incidents ADD COLUMN assignee TEXT NOT NULL DEFAULT '';
+ALTER TABLE incidents ADD COLUMN postmortem_url TEXT NOT NULL DEFAULT '';
+ALTER TABLE incidents ADD COLUMN resolved_by TEXT NOT NULL DEFAULT '';
+ALTER TABLE incidents ADD COLUMN hold_open INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE incidents ADD COLUMN ai_summary TEXT NOT NULL DEFAULT '';
+ALTER TABLE incidents ADD COLUMN ai_model TEXT NOT NULL DEFAULT '';
+ALTER TABLE incidents ADD COLUMN ai_summary_at INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE incidents ADD COLUMN ai_error TEXT NOT NULL DEFAULT '';
+CREATE TABLE incident_actions (
+	id          INTEGER PRIMARY KEY,
+	incident_id INTEGER NOT NULL,
+	ts          INTEGER NOT NULL,
+	actor       TEXT NOT NULL,
+	kind        TEXT NOT NULL,
+	body        TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX incident_actions_incident ON incident_actions(incident_id, id)`,
 }
 
 var logsSchema = []string{

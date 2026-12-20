@@ -44,13 +44,25 @@ type API struct {
 	Log        *slog.Logger
 	// TrustedProxies are reverse proxies whose X-Forwarded-For is believed.
 	TrustedProxies []netip.Prefix
+	// IncidentMgr resolves and reopens incidents by hand.
+	IncidentMgr IncidentManager
+	// AI features (docs/ai.md); Summarizer and Asker are nil when disabled.
+	AI         AIInfo
+	Summarizer incidents.Summarizer
+	Asker      Asker
+	// AIRequestsPerHour limits questions and summary regenerations per user.
+	AIRequestsPerHour int
 
-	limiter *limiter
+	limiter    *limiter
+	aiLimiter  *limiter
+	sumLimiter *limiter
 }
 
 // Register mounts the API on mux.
 func (a *API) Register(mux *http.ServeMux) {
 	a.limiter = newLimiter(10, time.Minute)
+	a.aiLimiter = newLimiter(max(1, a.AIRequestsPerHour), time.Hour)
+	a.sumLimiter = newLimiter(1, time.Minute)
 	read := a.requireRead
 	mux.HandleFunc("POST /api/v1/auth/login", a.login)
 	mux.HandleFunc("POST /api/v1/auth/logout", a.logout)
@@ -74,6 +86,7 @@ func (a *API) Register(mux *http.ServeMux) {
 	mux.Handle("GET /api/v1/incidents", read(http.HandlerFunc(a.incidents)))
 	mux.Handle("GET /api/v1/incidents/{id}", read(http.HandlerFunc(a.incident)))
 	mux.Handle("POST /api/v1/events", a.requireIngestOrAdmin(http.HandlerFunc(a.postEvent)))
+	a.registerWorkflow(mux)
 }
 
 // ------------------------------------------------------------------- auth ---

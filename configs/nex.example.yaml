@@ -57,6 +57,20 @@ server:
     #   batch-worker:
     #     disabled: true
     services: {}
+  # Optional Claude-powered incident summaries and "ask your data" (docs/ai.md).
+  # Off by default. When enabled, incident details and query results (service
+  # names, log templates and messages, span names) are sent to Anthropic.
+  ai:
+    enabled: false
+    api_key: "" # Anthropic API key; prefer NEX_SERVER_AI_API_KEY
+    model: claude-opus-5-5
+    effort: medium # low, medium or high
+    timeout: 1m30s # per model request
+    max_tokens: 8192 # output cap per model response (thinking included)
+    auto_summaries: true # summarize incidents in the background
+    ask_max_steps: 8 # tool-call rounds per question
+    ask_token_budget: 200000 # input+output tokens per question
+    user_requests_per_hour: 30 # questions + summary regenerations per user
 
 agent:
   server:

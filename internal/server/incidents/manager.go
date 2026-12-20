@@ -2,6 +2,7 @@ package incidents
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"math"
@@ -28,6 +29,10 @@ const (
 	reanalyzeEvery = 2 * time.Minute
 	// summarizeEvery bounds Summarizer calls per open incident.
 	summarizeEvery = 5 * time.Minute
+	// summarizeTimeout bounds one Summarizer call.
+	summarizeTimeout = 3 * time.Minute
+	// muteWindow is how far back manual resolutions mute their signals.
+	muteWindow = 24 * time.Hour
 )
 
 // Manager runs detection and maintains incidents.
@@ -46,6 +51,10 @@ type Manager struct {
 	summed   map[int64]time.Time
 	cache    map[int64]map[string]*query.MinuteStats // closed minutes
 	openN    int
+
+	// sumQ feeds the background summary worker, so a slow Summarizer never
+	// delays detection.
+	sumQ chan int64
 }
 
 // NewManager builds a manager. summarizer may be nil.
@@ -53,6 +62,7 @@ func NewManager(s *store.Store, q *query.Engine, cfg config.IncidentsConfig, sum
 	return &Manager{
 		repo: NewRepo(s.Meta), s: s, q: q, cfg: cfg, log: log, summarizer: summarizer, now: time.Now,
 		analyzed: map[int64]time.Time{}, summed: map[int64]time.Time{}, cache: map[int64]map[string]*query.MinuteStats{},
+		sumQ: make(chan int64, 32),
 	}
 }
 
@@ -61,6 +71,11 @@ func (m *Manager) Repo() *Repo { return m.repo }
 
 // Run evaluates every 30 seconds (acting once per new minute) until ctx ends.
 func (m *Manager) Run(ctx context.Context) {
+	if m.summarizer != nil {
+		done := make(chan struct{})
+		go func() { m.RunSummaries(ctx); close(done) }()
+		defer func() { <-done }()
+	}
 	t := time.NewTicker(30 * time.Second)
 	defer t.Stop()
 	for {
@@ -88,6 +103,11 @@ func (m *Manager) Tick(ctx context.Context, now time.Time) error {
 		return err
 	}
 	anomalies := detect.Detect(series)
+	muted, err := m.repo.mutedSignals(ctx, end-int64(muteWindow/time.Second))
+	if err != nil {
+		return err
+	}
+	anomalies = unmuted(anomalies, muted)
 	adj, err := m.adjacency(ctx, end)
 	if err != nil {
 		return err
@@ -122,6 +142,7 @@ func (m *Manager) Tick(ctx context.Context, now time.Time) error {
 		if err := m.repo.Save(ctx, inc); err != nil {
 			return err
 		}
+		m.summarize(inc, now)
 		m.analyzed[inc.ID] = now
 		if inc.Status == StatusResolved {
 			delete(m.analyzed, inc.ID)
@@ -257,11 +278,29 @@ var kindRank = map[string]int{
 	string(detect.NewError): 8,
 }
 
-// resolve closes incidents quiet for QuietPeriod.
+// unmuted drops anomalies muted by a manual resolution: same signal, and
+// its current run began no later than the incident was resolved by hand.
+func unmuted(anomalies []detect.Anomaly, muted map[string]int64) []detect.Anomaly {
+	if len(muted) == 0 {
+		return anomalies
+	}
+	out := anomalies[:0:0]
+	for _, a := range anomalies {
+		k := fmt.Sprintf("%s/%s/%d", a.Service, a.Kind, a.Fingerprint)
+		if at, ok := muted[k]; ok && a.Start <= at {
+			continue
+		}
+		out = append(out, a)
+	}
+	return out
+}
+
+// resolve closes incidents quiet for QuietPeriod. Incidents reopened by hand
+// are held open until someone resolves them.
 func resolve(open []*Incident, end int64) map[*Incident]bool {
 	out := map[*Incident]bool{}
 	for _, inc := range open {
-		if inc.Status == StatusOpen && end-inc.LastActivity.Unix() >= int64(QuietPeriod/time.Second) {
+		if inc.Status == StatusOpen && !inc.HeldOpen && end-inc.LastActivity.Unix() >= int64(QuietPeriod/time.Second) {
 			inc.Status = StatusResolved
 			t := inc.LastActivity.Add(time.Minute)
 			inc.ResolvedAt = &t
@@ -535,26 +574,93 @@ func (m *Manager) analyze(ctx context.Context, inc *Incident, now time.Time) err
 	summary := inc.Analysis.Summary
 	inc.Analysis = analysis.AnalyzeIncident(in)
 	inc.Analysis.Summary = summary
-	m.summarize(ctx, inc, now)
 	return nil
 }
 
-// summarize asks the optional Summarizer for a summary, at most every few
-// minutes while open and once more on resolution. Failures keep the old one.
-func (m *Manager) summarize(ctx context.Context, inc *Incident, now time.Time) {
+// summarize queues the incident for the optional Summarizer, at most every
+// few minutes while open and once more on resolution. It never blocks: when
+// the queue is full the incident is retried on a later run.
+func (m *Manager) summarize(inc *Incident, now time.Time) {
 	if m.summarizer == nil {
 		return
 	}
 	if inc.Status == StatusOpen && now.Sub(m.summed[inc.ID]) < summarizeEvery {
 		return
 	}
-	sctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
-	s, err := m.summarizer.Summarize(sctx, *inc)
-	if err != nil {
-		m.log.Warn("incident summarizer", "incident", inc.ID, "err", err)
-		return
+	select {
+	case m.sumQ <- inc.ID:
+		m.summed[inc.ID] = now
+	default:
 	}
-	inc.Analysis.Summary = s
-	m.summed[inc.ID] = now
+}
+
+// RunSummaries runs queued Summarizer calls one at a time until ctx ends.
+func (m *Manager) RunSummaries(ctx context.Context) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case id := <-m.sumQ:
+			_ = m.SummarizeNow(ctx, id)
+		}
+	}
+}
+
+// SummarizeNow asks the Summarizer for the incident's summary and stores it.
+// Failures are recorded and keep the previous summary.
+func (m *Manager) SummarizeNow(ctx context.Context, id int64) error {
+	if m.summarizer == nil {
+		return errors.New("no summarizer configured")
+	}
+	inc, err := m.repo.Get(ctx, id)
+	if err != nil {
+		return err
+	}
+	sctx, cancel := context.WithTimeout(ctx, summarizeTimeout)
+	defer cancel()
+	text, err := m.summarizer.Summarize(sctx, inc)
+	now := m.now().UTC()
+	if err != nil {
+		if ctx.Err() == nil {
+			m.log.Warn("incident summarizer", "incident", id, "err", err)
+			_ = m.repo.SetAISummary(ctx, id, "", "", err.Error(), now)
+		}
+		return err
+	}
+	model := ""
+	if mn, ok := m.summarizer.(interface{ Model() string }); ok {
+		model = mn.Model()
+	}
+	return m.repo.SetAISummary(ctx, id, text, model, "", now)
+}
+
+// Resolve resolves an open incident by hand. Its signals stay muted until
+// they recover (see actions.go).
+func (m *Manager) Resolve(ctx context.Context, id int64, actor, note string) (Incident, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	inc, err := m.repo.resolveManually(ctx, id, actor, note, m.now().UTC())
+	if err != nil {
+		return inc, err
+	}
+	delete(m.analyzed, id)
+	m.openN = max(0, m.openN-1)
+	m.summarize(&inc, m.now())
+	delete(m.summed, id)
+	m.log.Info("incident resolved by hand", "id", id)
+	return inc, nil
+}
+
+// Reopen opens a resolved incident again and holds it open until it is
+// resolved by hand.
+func (m *Manager) Reopen(ctx context.Context, id int64, actor string) (Incident, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	inc, err := m.repo.reopen(ctx, id, actor, m.now().UTC())
+	if err != nil {
+		return inc, err
+	}
+	m.openN++
+	m.log.Info("incident reopened", "id", id)
+	return inc, nil
 }

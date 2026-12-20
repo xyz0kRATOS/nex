@@ -30,6 +30,7 @@ import (
 	"github.com/xyz0kRATOS/nex/internal/health"
 	_ "github.com/xyz0kRATOS/nex/internal/otlpgrpc" // zstd compressor for gRPC ingest
 	"github.com/xyz0kRATOS/nex/internal/otlprecv"
+	"github.com/xyz0kRATOS/nex/internal/server/ai"
 	"github.com/xyz0kRATOS/nex/internal/server/api"
 	"github.com/xyz0kRATOS/nex/internal/server/auth"
 	"github.com/xyz0kRATOS/nex/internal/server/incidents"
@@ -115,7 +116,28 @@ func Run(ctx context.Context, l config.Loaded, log *slog.Logger) error {
 	wg.Go(func() { jb.run(runCtx) })
 
 	engine := query.NewEngine(st)
-	incMgr := incidents.NewManager(st, engine, cfg.Incidents, nil, log.With("component", "incidents"))
+	// Optional Claude features (docs/ai.md): off unless enabled with a key.
+	var summarizer incidents.Summarizer
+	var aiClient *ai.Client
+	aiInfo := api.AIInfo{}
+	if cfg.AI.Active() {
+		aiClient = ai.NewClient(ai.NewMessages(cfg.AI), cfg.AI)
+		summarizer = ai.NewSummarizer(aiClient, engine)
+		aiInfo = api.AIInfo{Enabled: true, Model: cfg.AI.Model, AutoSummaries: cfg.AI.AutoSummaries}
+		log.Info("AI features enabled: incident data is sent to Anthropic", "model", cfg.AI.Model, "auto_summaries", cfg.AI.AutoSummaries)
+	}
+	var autoSummarizer incidents.Summarizer
+	if cfg.AI.AutoSummaries {
+		autoSummarizer = summarizer
+	}
+	incMgr := incidents.NewManager(st, engine, cfg.Incidents, autoSummarizer, log.With("component", "incidents"))
+	var asker api.Asker
+	if aiClient != nil {
+		asker = ai.NewAsker(aiClient, ai.DataTools{
+			Q: engine, Incidents: incMgr.Repo(),
+			Retention: query.Retention{Raw: cfg.Retention.MetricsRaw.Std(), OneMinute: cfg.Retention.Metrics1m.Std()},
+		}, cfg.AI)
+	}
 	if cfg.Incidents.Enabled {
 		wg.Go(func() { incMgr.Run(runCtx) })
 	}
@@ -171,6 +193,7 @@ func Run(ctx context.Context, l config.Loaded, log *slog.Logger) error {
 		Engine: engine, Auth: au, Store: st, Writer: w, Tail: hub, Incidents: incMgr.Repo(),
 		Retention: cfg.Retention, SessionTTL: cfg.Auth.SessionTTL.Std(), Status: statusFn,
 		Log: log.With("component", "api"), TrustedProxies: proxies,
+		IncidentMgr: incMgr, AI: aiInfo, Summarizer: summarizer, Asker: asker, AIRequestsPerHour: cfg.AI.UserRequestsPerHour,
 	}).Register(mux)
 
 	mux.Handle("/", webui.Handler()) // dashboard; more specific routes above take precedence

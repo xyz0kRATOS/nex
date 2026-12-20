@@ -44,7 +44,38 @@ type ServerConfig struct {
 	Retention RetentionConfig `yaml:"retention"`
 	Auth      AuthConfig      `yaml:"auth"`
 	Incidents IncidentsConfig `yaml:"incidents"`
+	AI        AIConfig        `yaml:"ai"`
 }
+
+// AIConfig enables the optional Claude-powered features: incident summaries
+// and "ask your data". Off unless Enabled is true and APIKey is set. When on,
+// incident data and query results are sent to Anthropic's API.
+type AIConfig struct {
+	Enabled bool `yaml:"enabled"`
+	// APIKey is an Anthropic API key (prefer NEX_SERVER_AI_API_KEY).
+	APIKey string `yaml:"api_key" secret:"true"`
+	// Model is the Claude model id.
+	Model string `yaml:"model"`
+	// Effort is the model's effort level: low, medium or high.
+	Effort string `yaml:"effort"`
+	// Timeout bounds one model request.
+	Timeout Duration `yaml:"timeout"`
+	// MaxTokens caps the output (thinking included) of one model response.
+	MaxTokens int `yaml:"max_tokens"`
+	// AutoSummaries summarizes incidents in the background as they open,
+	// change and resolve. Off: summaries are only made on request.
+	AutoSummaries bool `yaml:"auto_summaries"`
+	// AskMaxSteps caps model turns (tool-call rounds) for one question.
+	AskMaxSteps int `yaml:"ask_max_steps"`
+	// AskTokenBudget caps input+output tokens spent on one question.
+	AskTokenBudget int `yaml:"ask_token_budget"`
+	// UserRequestsPerHour limits questions and summary regenerations per user
+	// (or API token).
+	UserRequestsPerHour int `yaml:"user_requests_per_hour"`
+}
+
+// Active reports whether the AI features are enabled and configured.
+func (a AIConfig) Active() bool { return a.Enabled && a.APIKey != "" }
 
 // IncidentsConfig controls anomaly detection and incident creation.
 type IncidentsConfig struct {
@@ -215,6 +246,10 @@ func Default() Config {
 				SessionTTL:          Duration(7 * day),
 			},
 			Incidents: IncidentsConfig{Enabled: true, Sensitivity: "medium", Services: map[string]ServiceDetection{}},
+			AI: AIConfig{
+				Model: "claude-opus-5-5", Effort: "medium", Timeout: Duration(90 * time.Second), MaxTokens: 8192,
+				AutoSummaries: true, AskMaxSteps: 8, AskTokenBudget: 200000, UserRequestsPerHour: 30,
+			},
 		},
 		Agent: AgentConfig{
 			Server:       AgentServer{Endpoint: "localhost:4317"},

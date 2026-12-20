@@ -133,8 +133,17 @@ func TestManagerEndToEnd(t *testing.T) {
 	if inc.Analysis.RootCause == nil || inc.Analysis.RootCause.Name != "api" || len(inc.Analysis.Timeline) == 0 {
 		t.Fatalf("analysis = %+v", inc.Analysis)
 	}
-	if inc.Analysis.Summary != "LLM: "+inc.Title {
-		t.Fatalf("summarizer output not stored: %q", inc.Analysis.Summary)
+	// Summaries run in the background: drain the queue by hand.
+	select {
+	case id := <-m.sumQ:
+		if err := m.SummarizeNow(ctx, id); err != nil {
+			t.Fatal(err)
+		}
+	default:
+		t.Fatal("no summary queued")
+	}
+	if got, _ := m.Repo().Get(ctx, inc.ID); got.AI == nil || got.AI.Text != "LLM: "+inc.Title || got.AI.Error != "" {
+		t.Fatalf("summarizer output not stored: %+v", got.AI)
 	}
 	// Same minute again: no work.
 	if err := m.Tick(ctx, at(spikeFrom+2).Add(10*time.Second)); err != nil {
