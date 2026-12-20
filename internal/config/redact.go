@@ -20,6 +20,9 @@ func (c Config) YAML() ([]byte, error) {
 	return yaml.Marshal(c.Redacted())
 }
 
+// RedactedValue replaces a set secret in redacted output.
+const RedactedValue = redactedValue
+
 func redact(v reflect.Value) {
 	t := v.Type()
 	for i := range t.NumField() {
@@ -31,6 +34,24 @@ func redact(v reflect.Value) {
 			}
 		case fv.Kind() == reflect.Struct:
 			redact(fv)
+		case fv.Kind() == reflect.Map && fv.Type().Elem().Kind() == reflect.Struct && !fv.IsNil():
+			// Map values aren't addressable, and the copy of Config shares
+			// the map with the caller: build a redacted copy.
+			out := reflect.MakeMapWithSize(fv.Type(), fv.Len())
+			for it := fv.MapRange(); it.Next(); {
+				ev := reflect.New(fv.Type().Elem()).Elem()
+				ev.Set(it.Value())
+				redact(ev)
+				out.SetMapIndex(it.Key(), ev)
+			}
+			fv.Set(out)
+		case fv.Kind() == reflect.Slice && fv.Type().Elem().Kind() == reflect.Struct && !fv.IsNil():
+			out := reflect.MakeSlice(fv.Type(), fv.Len(), fv.Len())
+			reflect.Copy(out, fv)
+			for j := range out.Len() {
+				redact(out.Index(j))
+			}
+			fv.Set(out)
 		}
 	}
 }

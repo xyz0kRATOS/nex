@@ -113,6 +113,83 @@ CREATE TABLE kv (
 );
 CREATE INDEX incidents_started ON incidents(started_at);
 CREATE INDEX incidents_status ON incidents(status)`,
+	// alerting: notification channels managed via the API (channels from
+	// nex.yaml live only in memory), custom alert rules with their per-series
+	// state, silences, the notification log, and uptime checks with results.
+	// JSON columns hold settings, label filters and channel name lists.
+	`CREATE TABLE alert_channels (
+	id         INTEGER PRIMARY KEY,
+	name       TEXT NOT NULL UNIQUE,
+	type       TEXT NOT NULL,
+	settings   TEXT NOT NULL,
+	incidents  INTEGER NOT NULL DEFAULT 1,
+	enabled    INTEGER NOT NULL DEFAULT 1,
+	created_at INTEGER NOT NULL,
+	updated_at INTEGER NOT NULL
+);
+CREATE TABLE alert_rules (
+	id         INTEGER PRIMARY KEY,
+	name       TEXT NOT NULL UNIQUE,
+	spec       TEXT NOT NULL,
+	enabled    INTEGER NOT NULL DEFAULT 1,
+	created_at INTEGER NOT NULL,
+	updated_at INTEGER NOT NULL
+);
+CREATE TABLE alert_rule_state (
+	rule_id    INTEGER NOT NULL,
+	key        TEXT NOT NULL,
+	labels     TEXT NOT NULL DEFAULT '{}',
+	state      TEXT NOT NULL,
+	since      INTEGER NOT NULL,
+	value      REAL NOT NULL,
+	fired_at   INTEGER NOT NULL DEFAULT 0,
+	updated_at INTEGER NOT NULL,
+	PRIMARY KEY (rule_id, key)
+) WITHOUT ROWID;
+CREATE TABLE alert_silences (
+	id         INTEGER PRIMARY KEY,
+	spec       TEXT NOT NULL,
+	starts_at  INTEGER NOT NULL,
+	ends_at    INTEGER NOT NULL,
+	created_by TEXT NOT NULL DEFAULT '',
+	created_at INTEGER NOT NULL
+);
+CREATE TABLE alert_notifications (
+	id      INTEGER PRIMARY KEY,
+	ts      INTEGER NOT NULL,
+	channel TEXT NOT NULL,
+	kind    TEXT NOT NULL,
+	key     TEXT NOT NULL,
+	state   TEXT NOT NULL,
+	title   TEXT NOT NULL,
+	status  TEXT NOT NULL,
+	error   TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX alert_notifications_ts ON alert_notifications(ts);
+CREATE TABLE uptime_checks (
+	id         INTEGER PRIMARY KEY,
+	name       TEXT NOT NULL UNIQUE,
+	spec       TEXT NOT NULL,
+	enabled    INTEGER NOT NULL DEFAULT 1,
+	status     TEXT NOT NULL DEFAULT 'pending',
+	failures   INTEGER NOT NULL DEFAULT 0,
+	last_check INTEGER NOT NULL DEFAULT 0,
+	last_error TEXT NOT NULL DEFAULT '',
+	cert_expiry INTEGER NOT NULL DEFAULT 0,
+	cert_alert INTEGER NOT NULL DEFAULT 0,
+	created_at INTEGER NOT NULL,
+	updated_at INTEGER NOT NULL
+);
+CREATE TABLE uptime_results (
+	check_id   INTEGER NOT NULL,
+	ts         INTEGER NOT NULL,
+	ok         INTEGER NOT NULL,
+	latency_ms REAL NOT NULL,
+	status     INTEGER NOT NULL DEFAULT 0,
+	error      TEXT NOT NULL DEFAULT '',
+	PRIMARY KEY (check_id, ts)
+) WITHOUT ROWID;
+CREATE INDEX uptime_results_ts ON uptime_results(ts)`,
 }
 
 var logsSchema = []string{

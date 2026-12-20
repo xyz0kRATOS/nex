@@ -24,6 +24,9 @@ server:
     # for the client address (login rate limiting). Set this when a proxy such
     # as the compose "tls" profile's Caddy fronts the server, e.g. ["172.16.0.0/12"].
     trusted_proxies: []
+    # The dashboard's external address, e.g. https://nex.example.com. Used for
+    # links in alert notifications; optional.
+    public_url: ""
   otlp:
     # OTLP/gRPC ingest for agents and SDKs.
     grpc_listen: ":4317"
@@ -57,6 +60,31 @@ server:
     #   batch-worker:
     #     disabled: true
     services: {}
+  alerts:
+    # Evaluate alert rules, run uptime checks and send notifications (rules,
+    # silences and checks are managed in the dashboard). See docs/alerts.md.
+    enabled: true
+    eval_interval: 1m # how often alert rules run
+    notify_timeout: 10s # per delivery attempt
+    uptime_history: 7d # how long uptime check results are kept
+    # Notification channels, keyed by name. Channels can also be added in the
+    # dashboard; these are read-only there. Prefer env-substituted secrets.
+    #   ops-slack:
+    #     type: slack # slack, discord, teams, pagerduty, email or webhook
+    #     url: https://hooks.slack.com/services/...
+    #     incidents: true # also send detected incidents here
+    #   oncall:
+    #     type: pagerduty
+    #     routing_key: "..."
+    #   mail:
+    #     type: email
+    #     smtp_host: smtp.example.com
+    #     smtp_tls: starttls # starttls, tls or none
+    #     username: nex@example.com
+    #     password: "..."
+    #     from: nex@example.com
+    #     to: [oncall@example.com]
+    channels: {}
 
 agent:
   server:

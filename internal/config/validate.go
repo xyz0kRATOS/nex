@@ -72,6 +72,29 @@ func (c *Config) ValidateServer() error {
 			errs = append(errs, fmt.Errorf("server.incidents.services.%s.p95: must not be negative", name))
 		}
 	}
+	if s.HTTP.PublicURL != "" {
+		if err := checkHTTPURL(s.HTTP.PublicURL); err != nil {
+			errs = append(errs, fmt.Errorf("server.http.public_url: %w", err))
+		}
+	}
+	al := s.Alerts
+	if al.EvalInterval.Std() < 10*time.Second {
+		errs = append(errs, errors.New("server.alerts.eval_interval: must be at least 10s"))
+	}
+	if al.NotifyTimeout.Std() < time.Second || al.NotifyTimeout.Std() > 2*time.Minute {
+		errs = append(errs, errors.New("server.alerts.notify_timeout: must be between 1s and 2m"))
+	}
+	if al.UptimeHistory.Std() < time.Hour {
+		errs = append(errs, errors.New("server.alerts.uptime_history: must be at least 1h"))
+	}
+	for name, ch := range al.Channels {
+		if !ValidChannelName(name) {
+			errs = append(errs, fmt.Errorf("server.alerts.channels.%s: name may only contain letters, digits, '_', '.' and '-' (max 64)", name))
+		}
+		if err := ch.Validate(); err != nil {
+			errs = append(errs, fmt.Errorf("server.alerts.channels.%s: %w", name, err))
+		}
+	}
 	if s.Auth.SessionTTL.Std() < 5*time.Minute {
 		errs = append(errs, errors.New("server.auth.session_ttl: must be at least 5m"))
 	}
