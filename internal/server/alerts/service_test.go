@@ -70,7 +70,23 @@ type fixture struct {
 	q    *fakeQuerier
 	st   *store.Store
 	hook *hook
-	now  time.Time
+
+	mu  sync.Mutex // guards now: the service's Run loop reads it via clock
+	now time.Time
+}
+
+// clock is the service's time source.
+func (f *fixture) clock() time.Time {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.now
+}
+
+// advance moves the fake clock forward.
+func (f *fixture) advance(d time.Duration) {
+	f.mu.Lock()
+	f.now = f.now.Add(d)
+	f.mu.Unlock()
 }
 
 func newFixture(t *testing.T, cfgChannels map[string]config.ChannelConfig) *fixture {
@@ -93,7 +109,7 @@ func newFixture(t *testing.T, cfgChannels map[string]config.ChannelConfig) *fixt
 		},
 		PublicURL: "https://nex.example.com/",
 	})
-	f.svc.now = func() time.Time { return f.now }
+	f.svc.now = f.clock
 	runCtx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
 	go func() { f.svc.Run(runCtx); close(done) }()
@@ -116,12 +132,12 @@ func TestRuleFiresAndResolves(t *testing.T) {
 	}, true); err != nil {
 		t.Fatal(err)
 	}
-	f.q.red = map[string]query.REDPoint{"checkout": {Calls: 50, P95: 900}}
+	f.q.set(func(q *fakeQuerier) { q.red = map[string]query.REDPoint{"checkout": {Calls: 50, P95: 900}} })
 	f.svc.EvaluateRules(ctx, f.now)
 	if fa, _ := f.svc.Firing(ctx); len(fa) != 1 || fa[0].State != StatePending {
 		t.Fatalf("firing = %+v", fa)
 	}
-	f.now = f.now.Add(time.Minute)
+	f.advance(time.Minute)
 	f.svc.EvaluateRules(ctx, f.now)
 	evs := f.hook.wait(t, 1)
 	if e := evs[0]; e.Kind != notify.KindRule || e.State != notify.StateFiring || e.Severity != "critical" ||
@@ -135,8 +151,8 @@ func TestRuleFiresAndResolves(t *testing.T) {
 		t.Fatalf("stored states = %+v, %v", st, err)
 	}
 
-	f.q.red = map[string]query.REDPoint{"checkout": {Calls: 50, P95: 100}}
-	f.now = f.now.Add(time.Minute)
+	f.q.set(func(q *fakeQuerier) { q.red = map[string]query.REDPoint{"checkout": {Calls: 50, P95: 100}} })
+	f.advance(time.Minute)
 	f.svc.EvaluateRules(ctx, f.now)
 	evs = f.hook.wait(t, 2)
 	if evs[1].State != notify.StateResolved || evs[1].Key != evs[0].Key {
@@ -170,10 +186,10 @@ func TestEvalErrorKeepsState(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.q.logs = 5
+	f.q.set(func(q *fakeQuerier) { q.logs = 5 })
 	f.svc.EvaluateRules(ctx, f.now)
 	f.hook.wait(t, 1)
-	f.q.err = errors.New("disk on fire")
+	f.q.set(func(q *fakeQuerier) { q.err = errors.New("disk on fire") })
 	f.svc.EvaluateRules(ctx, f.now.Add(time.Minute))
 	v, err := f.svc.Rule(ctx, r.ID)
 	if err != nil {
@@ -203,7 +219,9 @@ func TestSilencedNotificationsAreLogged(t *testing.T) {
 	if _, err := f.svc.CreateRule(ctx, RuleSpec{Name: "errors", Kind: KindRED, Signal: "errors", Op: ">", Threshold: 1, Channels: []string{"hook", "yaml-hook"}}, true); err != nil {
 		t.Fatal(err)
 	}
-	f.q.red = map[string]query.REDPoint{"checkout": {Calls: 50, Errors: 9}, "search": {Calls: 9, Errors: 9}}
+	f.q.set(func(q *fakeQuerier) {
+		q.red = map[string]query.REDPoint{"checkout": {Calls: 50, Errors: 9}, "search": {Calls: 9, Errors: 9}}
+	})
 	f.svc.EvaluateRules(ctx, f.now)
 	evs := f.hook.wait(t, 2) // search, to both channels
 	for _, e := range evs {
@@ -338,7 +356,7 @@ func TestSilenceCRUD(t *testing.T) {
 func TestPreviewAndDisable(t *testing.T) {
 	f := newFixture(t, nil)
 	ctx := context.Background()
-	f.q.logs = 3
+	f.q.set(func(q *fakeQuerier) { q.logs = 3 })
 	got, err := f.svc.PreviewRule(ctx, RuleSpec{Name: "p", Kind: KindLog, Op: ">", Threshold: 2})
 	if err != nil || len(got) != 1 || !got[0].Match {
 		t.Fatalf("preview = %+v, %v", got, err)
@@ -371,14 +389,14 @@ func TestStatesSurviveRestart(t *testing.T) {
 	if _, err := f.svc.CreateRule(ctx, RuleSpec{Name: "logs", Kind: KindLog, Op: ">", Threshold: 0, Channels: []string{"hook"}}, true); err != nil {
 		t.Fatal(err)
 	}
-	f.q.logs = 1
+	f.q.set(func(q *fakeQuerier) { q.logs = 1 })
 	f.svc.EvaluateRules(ctx, f.now)
 	f.hook.wait(t, 1)
 
 	// A new service on the same database picks up the firing series and
 	// does not notify again.
 	restarted := New(f.st.Meta, f.q, Options{Config: config.AlertsConfig{Enabled: true}})
-	restarted.now = func() time.Time { return f.now }
+	restarted.now = f.clock
 	restarted.EvaluateRules(ctx, f.now.Add(time.Minute))
 	fa, err := restarted.Firing(ctx)
 	if err != nil || len(fa) != 1 || fa[0].State != StateFiring || !fa[0].FiredAt.Equal(f.now) {

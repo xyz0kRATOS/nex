@@ -3,6 +3,7 @@ package alerts
 import (
 	"context"
 	"errors"
+	"sync"
 	"testing"
 	"time"
 
@@ -10,8 +11,11 @@ import (
 	"github.com/xyz0kRATOS/nex/internal/server/query"
 )
 
-// fakeQuerier returns canned query results.
+// fakeQuerier returns canned query results. The service's Run loop may query
+// it concurrently with a test changing the canned results, so fields are
+// guarded by mu: tests change them through set.
 type fakeQuerier struct {
+	mu      sync.Mutex
 	red     map[string]query.REDPoint
 	metric  query.MetricResult
 	logs    int64
@@ -23,17 +27,30 @@ type fakeQuerier struct {
 	to      time.Time
 }
 
+// set changes canned results or inspects recorded calls under the lock.
+func (f *fakeQuerier) set(fn func(*fakeQuerier)) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	fn(f)
+}
+
 func (f *fakeQuerier) REDTotals(_ context.Context, service, operation string, from, to time.Time) (map[string]query.REDPoint, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.lastRED, f.from, f.to = [2]string{service, operation}, from, to
 	return f.red, f.err
 }
 
 func (f *fakeQuerier) Metric(_ context.Context, q query.MetricQuery, _ query.Retention) (query.MetricResult, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.lastMQ = q
 	return f.metric, f.err
 }
 
 func (f *fakeQuerier) CountLogs(_ context.Context, fl query.Filter, from, to time.Time) (int64, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.lastLog, f.from, f.to = fl, from, to
 	return f.logs, f.err
 }

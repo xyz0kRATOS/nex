@@ -278,9 +278,13 @@ func TestServerEndToEnd(t *testing.T) {
 		Spans []struct{ Service, Name, Status string }
 		Logs  []struct{ Body string }
 	}
-	if code := ts.get(t, "/api/v1/traces/"+hex.EncodeToString(traceID), &tr); code != http.StatusOK || len(tr.Spans) != 3 || len(tr.Logs) != 1 {
-		t.Errorf("trace: code=%d spans=%d logs=%d", code, len(tr.Spans), len(tr.Logs))
-	}
+	// Spans and logs commit in separate writer batches: wait until both are visible.
+	var trCode int
+	waitFor(t, "trace with spans and linked log", func() bool {
+		tr.Spans, tr.Logs = nil, nil
+		trCode = ts.get(t, "/api/v1/traces/"+hex.EncodeToString(traceID), &tr)
+		return trCode == http.StatusOK && len(tr.Spans) == 3 && len(tr.Logs) == 1
+	})
 	var withAnalysis struct {
 		Analysis struct {
 			ErrorOrigins []string `json:"error_origins"`

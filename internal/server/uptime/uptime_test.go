@@ -87,7 +87,7 @@ func TestNormalize(t *testing.T) {
 }
 
 func spec(target string) *CheckSpec {
-	return &CheckSpec{Name: "t", Type: TypeHTTP, Target: target, Method: "GET", Timeout: config.Duration(2 * time.Second)}
+	return &CheckSpec{Name: "t", Type: TypeHTTP, Target: target, Method: "GET", Timeout: config.Duration(10 * time.Second)} // generous: -race on a loaded CI runner
 }
 
 func TestProbeHTTP(t *testing.T) {
@@ -159,7 +159,7 @@ func TestProbeTLSAndTCP(t *testing.T) {
 		t.Fatal(err)
 	}
 	addr := ln.Addr().String()
-	tcp := &CheckSpec{Name: "t", Type: TypeTCP, Target: addr, Timeout: config.Duration(time.Second)}
+	tcp := &CheckSpec{Name: "t", Type: TypeTCP, Target: addr, Timeout: config.Duration(10 * time.Second)}
 	if r := p.probe(context.Background(), tcp, t0); !r.OK {
 		t.Errorf("tcp: %+v", r)
 	}

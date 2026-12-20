@@ -331,7 +331,7 @@ func TestListWatchPaginationAndOnlyNew(t *testing.T) {
 	var queries []string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
-		queries = append(queries, r.URL.RawQuery)
+		queries = append(queries, r.URL.Path+"?"+r.URL.RawQuery)
 		mu.Unlock()
 		q := r.URL.Query()
 		switch {
@@ -366,9 +366,17 @@ func TestListWatchPaginationAndOnlyNew(t *testing.T) {
 	if err != nil || rv != "7" || called {
 		t.Fatalf("OnlyNew list: rv=%q err=%v called=%v", rv, err, called)
 	}
+	// Find the events list by path: a cancelled pod watch can still reach
+	// the server after it, so "the last request" isn't reliable.
 	mu.Lock()
 	defer mu.Unlock()
-	if !strings.Contains(queries[len(queries)-1], "limit=1") {
+	var eventsList string
+	for _, q := range queries {
+		if strings.HasPrefix(q, "/api/v1/events?") && !strings.Contains(q, "watch=") {
+			eventsList = q
+		}
+	}
+	if !strings.Contains(eventsList, "limit=1") {
 		t.Fatalf("OnlyNew should list with limit=1: %v", queries)
 	}
 }
