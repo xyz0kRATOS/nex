@@ -53,9 +53,12 @@ The default is the last hour.
 
 | Method and path | Body / params | Notes |
 |---|---|---|
-| `POST /auth/login` | `{"email","password"}` | Sets `nex_session` (HttpOnly, SameSite=Lax, Secure over HTTPS). 10 attempts per minute per IP. |
+| `POST /auth/login` | `{"email","password"}` | Sets `nex_session` (HttpOnly, SameSite=Lax, Secure over HTTPS). 10 attempts per minute per IP. 403 when password sign-in is disabled (`server.auth.oidc.password_login: false`). |
 | `POST /auth/logout` | | |
 | `GET /auth/me` | | The current user (or token). |
+| `GET /auth/providers` | | Public. Sign-in methods for the login page: `{"password": true, "oidc": {"name", "login_url"}}` (`oidc` absent when SSO is off). |
+| `GET /auth/oidc/login?next=/path` | | Public. Starts single sign-on: redirects to the provider ([SSO](sso.md)). |
+| `GET /auth/oidc/callback` | | Public. The provider's redirect back; sets `nex_session` and redirects to `next`, or to `/login?error=sso`. |
 
 ### Overview
 
