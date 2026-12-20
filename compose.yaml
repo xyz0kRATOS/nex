@@ -35,6 +35,9 @@ services:
       NEX_SERVER_AUTH_BOOTSTRAP_ADMIN_PASSWORD: ${NEX_ADMIN_PASSWORD:-}
       # Provision an ingest token for the bundled agent below.
       NEX_SERVER_AUTH_AGENT_TOKEN_FILE: /var/lib/nex-shared/agent-token
+      # Reverse proxies whose X-Forwarded-For is believed (tls profile: this
+      # project's network subnet, see docs/security.md). Empty: none.
+      NEX_SERVER_HTTP_TRUSTED_PROXIES: ${NEX_TRUSTED_PROXIES:-}
     volumes:
       - nex-data:/var/lib/nex
       - nex-shared:/var/lib/nex-shared
@@ -73,7 +76,7 @@ services:
   # ---- demo profile: services named as they appear in nex -----------------
   gateway: &demo
     profiles: [demo]
-    image: nex-demo:dev
+    image: nex-demo:${NEX_VERSION:-dev}
     build: ./demo
     restart: unless-stopped
     command: ["-role", "gateway"]
@@ -98,7 +101,7 @@ services:
       OTEL_SERVICE_NAME: payments
     ports:
       # Fault injection: curl -X POST localhost:8082/fault -d '{"mode":"error","error_rate":0.5}'
-      - "127.0.0.1:8082:8080"
+      - "127.0.0.1:${NEX_DEMO_PORT:-8082}:8080"
 
   loadgen:
     <<: *demo
@@ -112,8 +115,8 @@ services:
     image: caddy:2.10-alpine
     restart: unless-stopped
     ports:
-      - "80:80"
-      - "443:443"
+      - "${NEX_TLS_HTTP_PORT:-80}:80"
+      - "${NEX_TLS_HTTPS_PORT:-443}:443"
     environment:
       # Public hostname; "localhost" falls back to Caddy's local CA (browser warning).
       NEX_DOMAIN: ${NEX_DOMAIN:-localhost}

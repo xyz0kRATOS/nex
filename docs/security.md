@@ -67,7 +67,10 @@ container's view instead.
   address, so list it in `server.http.trusted_proxies`
   (`NEX_SERVER_HTTP_TRUSTED_PROXIES`); `X-Forwarded-For` is then used, and
   ignored from any other peer. Only list addresses that can't be reached
-  directly by clients, or they could forge the header.
+  directly by clients, or they could forge the header. With the compose `tls`
+  profile, set `NEX_TRUSTED_PROXIES` in `.env` to the project network's
+  subnet (`docker network inspect nex_default`) together with
+  `NEX_HTTP_BIND=127.0.0.1`.
 - Login, and posting events with a session cookie, require
   `Content-Type: application/json`, which a cross-site HTML form cannot send
   (CSRF protection on top of `SameSite=Lax`).
