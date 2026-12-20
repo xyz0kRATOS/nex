@@ -68,7 +68,8 @@ server:
     notify_timeout: 10s # per delivery attempt
     uptime_history: 7d # how long uptime check results are kept
     # Notification channels, keyed by name. Channels can also be added in the
-    # dashboard; these are read-only there. Prefer env-substituted secrets.
+    # dashboard; these are read-only there. They hold secrets: keep this file
+    # readable only by the server, or add channels in the dashboard instead.
     #   ops-slack:
     #     type: slack # slack, discord, teams, pagerduty, email or webhook
     #     url: https://hooks.slack.com/services/...

@@ -40,6 +40,11 @@ by underscores. Precedence: defaults < file < environment.
 | `agent.pipeline.spool_max_bytes` | `NEX_AGENT_PIPELINE_SPOOL_MAX_BYTES` |
 | `server.incidents.enabled` | `NEX_SERVER_INCIDENTS_ENABLED` |
 | `server.incidents.sensitivity` | `NEX_SERVER_INCIDENTS_SENSITIVITY` |
+| `server.http.public_url` | `NEX_SERVER_HTTP_PUBLIC_URL` |
+| `server.alerts.enabled` | `NEX_SERVER_ALERTS_ENABLED` |
+| `server.alerts.eval_interval` | `NEX_SERVER_ALERTS_EVAL_INTERVAL` |
+| `server.alerts.notify_timeout` | `NEX_SERVER_ALERTS_NOTIFY_TIMEOUT` |
+| `server.alerts.uptime_history` | `NEX_SERVER_ALERTS_UPTIME_HISTORY` |
 
 Two extra variables are not config fields:
 
@@ -47,7 +52,8 @@ Two extra variables are not config fields:
 - `NEX_HOSTNAME`: overrides the host name the agent reports.
 
 Lists of strings are comma-separated. Lists of objects (`agent.collectors.files`)
-and maps (`agent.resource`, `server.incidents.services`) can only be set in the file.
+and maps (`agent.resource`, `server.incidents.services`, `server.alerts.channels`)
+can only be set in the file.
 
 ## Value formats
 
@@ -70,12 +76,19 @@ retention values must be at least 1h and satisfy
 `metrics_raw <= metrics_1m <= metrics_1h`; the agent endpoint must be
 `host:port`; each `files` entry needs at least one `include` glob; and
 incident sensitivities must be `low`, `medium` or `high` (per-service
-`error_rate` between 0 and 1). See [Incidents](incidents.md) for what the
-detection settings do.
+`error_rate` between 0 and 1); `server.http.public_url` must be an absolute
+http(s) URL; `server.alerts.eval_interval` is at least 10s,
+`notify_timeout` between 1s and 2m and `uptime_history` at least 1h; and each
+channel needs a valid name and the settings its type requires (for example a
+webhook `url`, a PagerDuty `routing_key`, or an email `smtp_host`, `from` and
+`to`). See [Incidents](incidents.md) for what the detection settings do and
+[Alerts](alerts.md) for channels.
 
 ## Secrets
 
-`server.auth.bootstrap_admin_password` and `agent.server.token` are secrets.
+`server.auth.bootstrap_admin_password`, `agent.server.token` and the channel
+settings `url`, `routing_key`, `secret` and `password` under
+`server.alerts.channels` are secrets.
 `config print` shows them as `<redacted>`. Prefer passing them as environment
 variables (for example from a `.env` file that is not committed) over writing
 them in `nex.yaml`.

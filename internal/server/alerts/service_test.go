@@ -88,7 +88,9 @@ func newFixture(t *testing.T, cfgChannels map[string]config.ChannelConfig) *fixt
 	cfgChannels["yaml-hook"] = config.ChannelConfig{Type: config.ChannelWebhook, URL: srv.URL + "/yaml", Secret: "topsecret"}
 	f := &fixture{q: &fakeQuerier{}, st: st, hook: h, now: t0}
 	f.svc = New(st.Meta, f.q, Options{
-		Config:    config.AlertsConfig{EvalInterval: config.Duration(time.Hour), NotifyTimeout: config.Duration(2 * time.Second), Channels: cfgChannels},
+		Config: config.AlertsConfig{
+			Enabled: true, EvalInterval: config.Duration(time.Hour), NotifyTimeout: config.Duration(2 * time.Second), Channels: cfgChannels,
+		},
 		PublicURL: "https://nex.example.com/",
 	})
 	f.svc.now = func() time.Time { return f.now }
@@ -96,9 +98,6 @@ func newFixture(t *testing.T, cfgChannels map[string]config.ChannelConfig) *fixt
 	done := make(chan struct{})
 	go func() { f.svc.Run(runCtx); close(done) }()
 	t.Cleanup(func() { cancel(); <-done })
-	for !f.svc.running.Load() {
-		time.Sleep(time.Millisecond)
-	}
 	if _, err := f.svc.CreateChannel(ctx, Channel{
 		Name: "hook", Enabled: true,
 		ChannelConfig: config.ChannelConfig{Type: config.ChannelWebhook, URL: srv.URL + "/api", Incidents: true},
@@ -363,5 +362,30 @@ func TestPreviewAndDisable(t *testing.T) {
 	}
 	if _, err := f.svc.CreateRule(ctx, RuleSpec{Name: "p", Kind: KindLog, Op: ">"}, true); !errors.Is(err, ErrConflict) {
 		t.Errorf("duplicate rule name: %v", err)
+	}
+}
+
+func TestStatesSurviveRestart(t *testing.T) {
+	f := newFixture(t, nil)
+	ctx := context.Background()
+	if _, err := f.svc.CreateRule(ctx, RuleSpec{Name: "logs", Kind: KindLog, Op: ">", Threshold: 0, Channels: []string{"hook"}}, true); err != nil {
+		t.Fatal(err)
+	}
+	f.q.logs = 1
+	f.svc.EvaluateRules(ctx, f.now)
+	f.hook.wait(t, 1)
+
+	// A new service on the same database picks up the firing series and
+	// does not notify again.
+	restarted := New(f.st.Meta, f.q, Options{Config: config.AlertsConfig{Enabled: true}})
+	restarted.now = func() time.Time { return f.now }
+	restarted.EvaluateRules(ctx, f.now.Add(time.Minute))
+	fa, err := restarted.Firing(ctx)
+	if err != nil || len(fa) != 1 || fa[0].State != StateFiring || !fa[0].FiredAt.Equal(f.now) {
+		t.Fatalf("firing after restart = %+v, %v", fa, err)
+	}
+	time.Sleep(50 * time.Millisecond)
+	if f.hook.count() != 1 {
+		t.Errorf("re-notified after restart: %d deliveries", f.hook.count())
 	}
 }

@@ -42,16 +42,19 @@ type Service struct {
 	log    *slog.Logger
 	now    func() time.Time
 
-	running atomic.Bool
-	evalMu  sync.Mutex // one rule evaluation at a time
+	running atomic.Bool // notifications are sent (server.alerts.enabled, until Run ends)
+	evalMu  sync.Mutex  // one rule evaluation (or rule removal) at a time
+	loaded  bool        // states were loaded from storage (guarded by evalMu)
 
 	mu     sync.Mutex
 	states map[int64]map[string]RuleState
 	evals  map[int64]EvalInfo
 }
 
-// New builds the service. Call Run to evaluate rules and deliver
-// notifications; without it, the API still manages objects.
+// New builds the service. With alerts enabled, call Run to evaluate rules
+// and deliver notifications; notifications are accepted (queued) from the
+// start, so none are lost while Run starts. Disabled, the API still
+// manages objects but nothing is sent.
 func New(db *sql.DB, q Querier, o Options) *Service {
 	if o.Log == nil {
 		o.Log = slog.New(slog.DiscardHandler)
@@ -66,6 +69,7 @@ func New(db *sql.DB, q Querier, o Options) *Service {
 	}
 	s.disp = notify.NewDispatcher(s.sender.Send, timeout, o.Log)
 	s.disp.OnResult = s.recordResult
+	s.running.Store(o.Config.Enabled)
 	return s
 }
 
@@ -77,10 +81,6 @@ func (s *Service) Run(ctx context.Context) {
 	var wg sync.WaitGroup
 	wg.Go(func() { s.disp.Run(ctx) })
 	defer wg.Wait()
-	if err := s.loadStates(ctx); err != nil {
-		s.log.Warn("load alert states", "err", err)
-	}
-	s.running.Store(true)
 	defer s.running.Store(false)
 
 	every := s.opts.Config.EvalInterval.Std()
@@ -107,7 +107,12 @@ func (s *Service) Run(ctx context.Context) {
 	}
 }
 
-func (s *Service) loadStates(ctx context.Context) error {
+// ensureLoaded loads the stored rule states once (pending and firing
+// series survive restarts). Callers hold evalMu.
+func (s *Service) ensureLoaded(ctx context.Context) error {
+	if s.loaded {
+		return nil
+	}
 	st, err := s.repo.States(ctx)
 	if err != nil {
 		return err
@@ -115,6 +120,7 @@ func (s *Service) loadStates(ctx context.Context) error {
 	s.mu.Lock()
 	s.states = st
 	s.mu.Unlock()
+	s.loaded = true
 	return nil
 }
 
@@ -491,6 +497,9 @@ func (s *Service) DeleteRule(ctx context.Context, id int64) error {
 func (s *Service) dropRule(ctx context.Context, r Rule) {
 	s.evalMu.Lock()
 	defer s.evalMu.Unlock()
+	if err := s.ensureLoaded(ctx); err != nil {
+		s.log.Warn("load alert states", "err", err)
+	}
 	s.mu.Lock()
 	prev := s.states[r.ID]
 	delete(s.states, r.ID)
@@ -530,6 +539,13 @@ func (s *Service) PreviewRule(ctx context.Context, spec RuleSpec) ([]Sample, err
 func (s *Service) EvaluateRules(ctx context.Context, now time.Time) {
 	s.evalMu.Lock()
 	defer s.evalMu.Unlock()
+	if err := s.ensureLoaded(ctx); err != nil {
+		// Evaluating without the stored states would re-send "firing".
+		if ctx.Err() == nil {
+			s.log.Warn("load alert states", "err", err)
+		}
+		return
+	}
 	rules, err := s.repo.Rules(ctx)
 	if err != nil {
 		if ctx.Err() == nil {
