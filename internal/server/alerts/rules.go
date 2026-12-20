@@ -103,7 +103,7 @@ func evaluate(ctx context.Context, q Querier, ret query.Retention, r *RuleSpec, 
 // without calls (or with fewer than MinCalls).
 func redValue(r *RuleSpec, p query.REDPoint) (float64, bool) {
 	needsCalls := r.Signal == "error_rate" || strings.HasPrefix(r.Signal, "p")
-	if needsCalls && (p.Calls == 0 || p.Calls < uint64(r.MinCalls)) {
+	if needsCalls && (p.Calls == 0 || float64(p.Calls) < float64(r.MinCalls)) {
 		return 0, false
 	}
 	switch r.Signal {

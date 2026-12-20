@@ -30,12 +30,14 @@ import (
 	"github.com/xyz0kRATOS/nex/internal/health"
 	_ "github.com/xyz0kRATOS/nex/internal/otlpgrpc" // zstd compressor for gRPC ingest
 	"github.com/xyz0kRATOS/nex/internal/otlprecv"
+	"github.com/xyz0kRATOS/nex/internal/server/alerts"
 	"github.com/xyz0kRATOS/nex/internal/server/api"
 	"github.com/xyz0kRATOS/nex/internal/server/auth"
 	"github.com/xyz0kRATOS/nex/internal/server/incidents"
 	"github.com/xyz0kRATOS/nex/internal/server/ingest"
 	"github.com/xyz0kRATOS/nex/internal/server/query"
 	"github.com/xyz0kRATOS/nex/internal/server/store"
+	"github.com/xyz0kRATOS/nex/internal/server/uptime"
 	"github.com/xyz0kRATOS/nex/internal/version"
 	"github.com/xyz0kRATOS/nex/internal/webui"
 )
@@ -85,6 +87,14 @@ func Run(ctx context.Context, l config.Loaded, log *slog.Logger) error {
 	in.Window.Points = cfg.Retention.MetricsRaw.Std()
 	jb := &jobs{s: st, in: in, agg: agg, au: au, ret: cfg.Retention, log: log.With("component", "jobs")}
 
+	engine := query.NewEngine(st)
+	incMgr := incidents.NewManager(st, engine, cfg.Incidents, nil, log.With("component", "incidents"))
+	alertSvc := alerts.New(st.Meta, engine, alerts.Options{
+		Config: cfg.Alerts, PublicURL: cfg.HTTP.PublicURL, Log: log.With("component", "alerts"),
+		Retention: query.Retention{Raw: cfg.Retention.MetricsRaw.Std(), OneMinute: cfg.Retention.Metrics1m.Std()},
+	})
+	uptimeSvc := uptime.New(st.Meta, alertSvc, cfg.Alerts.UptimeHistory.Std(), log.With("component", "uptime"))
+
 	started := time.Now()
 	proc, _ := process.NewProcess(int32(os.Getpid())) //nolint:gosec // pids fit
 	statusFn := func() map[string]any {
@@ -99,8 +109,8 @@ func Run(ctx context.Context, l config.Loaded, log *slog.Logger) error {
 		return map[string]any{
 			"version": version.Get(), "uptime_seconds": int64(time.Since(started).Seconds()),
 			"storage_bytes": st.Usage(), "writer": w.Stats(), "ingested": in.Stats(), "aggregator": agg.Stats(),
-			"live_tails": hub.Subscribers(),
-			"process":    map[string]any{"rss_bytes": rss, "heap_bytes": ms.HeapAlloc, "goroutines": runtime.NumGoroutine()},
+			"live_tails": hub.Subscribers(), "notifications": alertSvc.Stats(),
+			"process": map[string]any{"rss_bytes": rss, "heap_bytes": ms.HeapAlloc, "goroutines": runtime.NumGoroutine()},
 		}
 	}
 
@@ -114,8 +124,11 @@ func Run(ctx context.Context, l config.Loaded, log *slog.Logger) error {
 	var wg sync.WaitGroup
 	wg.Go(func() { jb.run(runCtx) })
 
-	engine := query.NewEngine(st)
-	incMgr := incidents.NewManager(st, engine, cfg.Incidents, nil, log.With("component", "incidents"))
+	if cfg.Alerts.Enabled {
+		incMgr.OnChange = alertSvc.IncidentChanged // set before the manager runs
+		wg.Go(func() { alertSvc.Run(runCtx) })
+		wg.Go(func() { uptimeSvc.Run(runCtx) })
+	}
 	if cfg.Incidents.Enabled {
 		wg.Go(func() { incMgr.Run(runCtx) })
 	}
@@ -168,7 +181,7 @@ func Run(ctx context.Context, l config.Loaded, log *slog.Logger) error {
 	otlprecv.RegisterHTTP(otlpMux, in, MaxOTLPBody)
 	mux.Handle("/v1/", ingestAuthHTTP(au, otlpMux))
 	(&api.API{
-		Engine: engine, Auth: au, Store: st, Writer: w, Tail: hub, Incidents: incMgr.Repo(),
+		Engine: engine, Auth: au, Store: st, Writer: w, Tail: hub, Incidents: incMgr.Repo(), Alerts: alertSvc, Uptime: uptimeSvc,
 		Retention: cfg.Retention, SessionTTL: cfg.Auth.SessionTTL.Std(), Status: statusFn,
 		Log: log.With("component", "api"), TrustedProxies: proxies,
 	}).Register(mux)

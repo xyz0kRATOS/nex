@@ -37,8 +37,8 @@ const (
 
 // Event is one notification: something started (firing) or ended (resolved).
 type Event struct {
-	Kind     string `json:"kind"`  // incident, rule, uptime, test
-	State    string `json:"state"` // firing, resolved
+	Kind  string `json:"kind"`  // incident, rule, uptime, test
+	State string `json:"state"` // firing, resolved
 	// Key identifies the alert across its firing and resolved notifications
 	// (e.g. "incident:12", "rule:3:checkout"); PagerDuty uses it to dedupe.
 	Key      string    `json:"key"`

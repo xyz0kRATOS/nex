@@ -172,6 +172,7 @@ CREATE TABLE uptime_checks (
 	spec       TEXT NOT NULL,
 	enabled    INTEGER NOT NULL DEFAULT 1,
 	status     TEXT NOT NULL DEFAULT 'pending',
+	status_since INTEGER NOT NULL DEFAULT 0,
 	failures   INTEGER NOT NULL DEFAULT 0,
 	last_check INTEGER NOT NULL DEFAULT 0,
 	last_error TEXT NOT NULL DEFAULT '',

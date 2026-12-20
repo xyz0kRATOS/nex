@@ -114,8 +114,8 @@ func TestWeeklyWindows(t *testing.T) {
 
 func TestSilenceValidation(t *testing.T) {
 	bad := []Silence{
-		{StartsAt: t0},                                // one-off without end
-		{StartsAt: t0, EndsAt: t0},                    // empty range
+		{StartsAt: t0},             // one-off without end
+		{StartsAt: t0, EndsAt: t0}, // empty range
 		{StartsAt: t0, EndsAt: t0.Add(time.Hour), SilenceSpec: SilenceSpec{Kind: "log"}},
 		{StartsAt: t0, SilenceSpec: SilenceSpec{Weekly: &Weekly{Days: []int{7}, Start: "01:00", End: "02:00"}}},
 		{StartsAt: t0, SilenceSpec: SilenceSpec{Weekly: &Weekly{Days: []int{1}, Start: "25:00", End: "02:00"}}},

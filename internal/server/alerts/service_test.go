@@ -99,8 +99,10 @@ func newFixture(t *testing.T, cfgChannels map[string]config.ChannelConfig) *fixt
 	for !f.svc.running.Load() {
 		time.Sleep(time.Millisecond)
 	}
-	if _, err := f.svc.CreateChannel(ctx, Channel{Name: "hook", Enabled: true,
-		ChannelConfig: config.ChannelConfig{Type: config.ChannelWebhook, URL: srv.URL + "/api", Incidents: true}}); err != nil {
+	if _, err := f.svc.CreateChannel(ctx, Channel{
+		Name: "hook", Enabled: true,
+		ChannelConfig: config.ChannelConfig{Type: config.ChannelWebhook, URL: srv.URL + "/api", Incidents: true},
+	}); err != nil {
 		t.Fatal(err)
 	}
 	return f
@@ -109,8 +111,10 @@ func newFixture(t *testing.T, cfgChannels map[string]config.ChannelConfig) *fixt
 func TestRuleFiresAndResolves(t *testing.T) {
 	f := newFixture(t, nil)
 	ctx := context.Background()
-	if _, err := f.svc.CreateRule(ctx, RuleSpec{Name: "slow", Kind: KindRED, Signal: "p95", Service: "checkout",
-		Op: ">", Threshold: 500, For: dur(time.Minute), Channels: []string{"hook"}, Severity: "critical"}, true); err != nil {
+	if _, err := f.svc.CreateRule(ctx, RuleSpec{
+		Name: "slow", Kind: KindRED, Signal: "p95", Service: "checkout",
+		Op: ">", Threshold: 500, For: dur(time.Minute), Channels: []string{"hook"}, Severity: "critical",
+	}, true); err != nil {
 		t.Fatal(err)
 	}
 	f.q.red = map[string]query.REDPoint{"checkout": {Calls: 50, P95: 900}}

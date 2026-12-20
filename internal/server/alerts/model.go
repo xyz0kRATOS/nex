@@ -97,7 +97,7 @@ func (c Channel) validate() error {
 	if !config.ValidChannelName(c.Name) {
 		return invalid("name: letters, digits, '_', '.' and '-' only (max 64)")
 	}
-	if err := c.ChannelConfig.Validate(); err != nil {
+	if err := c.Validate(); err != nil {
 		return &ValidationError{err}
 	}
 	return nil

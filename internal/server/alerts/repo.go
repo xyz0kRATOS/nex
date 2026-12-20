@@ -81,7 +81,8 @@ func (r *Repo) Channel(ctx context.Context, name string) (Channel, error) {
 
 // SaveChannel inserts (ID 0) or updates a channel.
 func (r *Repo) SaveChannel(ctx context.Context, c *Channel, now time.Time) error {
-	settings, err := json.Marshal(c.ChannelConfig)
+	// Secrets are stored as entered: delivery needs them in clear text.
+	settings, err := json.Marshal(c.ChannelConfig) //nolint:gosec // G117: channel secrets must be persisted to deliver
 	if err != nil {
 		return err
 	}

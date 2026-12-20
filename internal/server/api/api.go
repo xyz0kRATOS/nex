@@ -18,10 +18,12 @@ import (
 	"time"
 
 	"github.com/xyz0kRATOS/nex/internal/config"
+	"github.com/xyz0kRATOS/nex/internal/server/alerts"
 	"github.com/xyz0kRATOS/nex/internal/server/auth"
 	"github.com/xyz0kRATOS/nex/internal/server/incidents"
 	"github.com/xyz0kRATOS/nex/internal/server/query"
 	"github.com/xyz0kRATOS/nex/internal/server/store"
+	"github.com/xyz0kRATOS/nex/internal/server/uptime"
 )
 
 // SessionCookie is the dashboard session cookie name.
@@ -38,6 +40,8 @@ type API struct {
 	Writer     *store.Writer
 	Tail       *Hub
 	Incidents  *incidents.Repo
+	Alerts     *alerts.Service // optional: alerting endpoints are mounted when set
+	Uptime     *uptime.Service // optional
 	Retention  config.RetentionConfig
 	SessionTTL time.Duration
 	Status     Status
@@ -74,6 +78,7 @@ func (a *API) Register(mux *http.ServeMux) {
 	mux.Handle("GET /api/v1/incidents", read(http.HandlerFunc(a.incidents)))
 	mux.Handle("GET /api/v1/incidents/{id}", read(http.HandlerFunc(a.incident)))
 	mux.Handle("POST /api/v1/events", a.requireIngestOrAdmin(http.HandlerFunc(a.postEvent)))
+	a.registerAlerts(mux)
 }
 
 // ------------------------------------------------------------------- auth ---
@@ -137,6 +142,28 @@ func (a *API) requireIngestOrAdmin(next http.Handler) http.Handler {
 			return
 		}
 		next.ServeHTTP(w, r)
+	})
+}
+
+// requireAdmin allows only an admin's dashboard session: configuration
+// changes can't be made with API tokens. Requests with a body must be JSON
+// (CSRF protection, as for requireIngestOrAdmin).
+func (a *API) requireAdmin(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		p, ok := a.principal(r)
+		if !ok || p.User == nil {
+			writeErr(w, http.StatusUnauthorized, "an admin session is required")
+			return
+		}
+		if p.User.Role != auth.RoleAdmin {
+			writeErr(w, http.StatusForbidden, "only admins can change alerting settings")
+			return
+		}
+		if r.Method != http.MethodGet && r.Method != http.MethodDelete && !isJSON(r) {
+			writeErr(w, http.StatusUnsupportedMediaType, "Content-Type must be application/json")
+			return
+		}
+		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), principalKey{}, p)))
 	})
 }
 
